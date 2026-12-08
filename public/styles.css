@@ -461,6 +461,8 @@ button[disabled]{opacity:.5;cursor:not-allowed}
 .admin-modal-actions button{min-height:42px}
 .admin-modal-error,.admin-login-error{color:#b91c1c;font-size:12px;line-height:1.5}
 .admin-modal-error:not([hidden]){padding:9px 11px;margin-top:10px;border-radius:9px;background:#fee2e2}
+/* These components have author-level display styles; preserve the native hidden state. */
+.install-card[hidden],.setting-row[hidden]{display:none}
 .admin-form-field{display:flex;flex-direction:column;gap:6px;margin:0}
 .admin-form-field input,.admin-form-field select{min-height:44px}
 .admin-check-field{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);font-size:12px;line-height:1.5;cursor:pointer}
