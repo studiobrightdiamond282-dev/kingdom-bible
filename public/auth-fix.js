@@ -76,18 +76,23 @@ function hookFetch() {
   };
 }
 function revalidate(n) {
-  if (n <= 0) return;
+  if (n <= 0 || window.__kbAuthKnown) return;
   setTimeout(function () {
     try {
+      if (window.__kbAuthKnown) return;
+      var revision = Number(window.__kbAccountRevision) || 0;
       if (window.KingdomPremium && typeof window.KingdomPremium.load === 'function') {
         window.KingdomPremium.load().then(function (u) {
+          /* A sign-in can finish while this fallback request is pending. Never let
+             its old signed-out answer overwrite the account the user just opened. */
+          if (window.__kbAuthKnown || revision !== (Number(window.__kbAccountRevision) || 0)) return;
+          if (u === undefined) { revalidate(n - 1); return; }
           try {
             window.__kbAuthChecked = true;
             window.__kbAuthKnown = true;
             if (typeof applyAccount === 'function') applyAccount(u || null);
             else if (typeof paintTrialBanner === 'function') paintTrialBanner();
           } catch (e) {}
-          if (!u && n > 1) revalidate(n - 1);
         }, function () { revalidate(n - 1); });
       }
     } catch (e) {}

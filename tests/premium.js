@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.13');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.14');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.13',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.14',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -336,12 +336,19 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   {
     const app=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
     const prem=fs.readFileSync(path.join(__dirname,'..','public','premium.js'),'utf8');
+    const authFix=fs.readFileSync(path.join(__dirname,'..','public','auth-fix.js'),'utf8');
     assert(!/user=d\.user;g\.onAuth&&g\.onAuth\(user\);account\(\)/.test(prem),
       'sign-in must not open the plan screen immediately after authenticating');
     assert(!/user=d\.user;g\.onAuth&&g\.onAuth\(user\);account\(\)/.test(prem.split('googleButton')[1]||''),
       'Google sign-in must not open the plan screen either');
-    assert(/function afterAuth\(u\)\{[\s\S]{0,120}close\(\)/.test(prem),
-      'afterAuth must hand control back to the shell and close the modal');
+    assert(/function afterAuth\(u\)\{[\s\S]{0,400}g\.onAuth\(u\)[\s\S]{0,120}close\(\)/.test(prem),
+      'afterAuth must hand a valid account back to the shell and close the modal');
+    assert(/if\(!u\|\|typeof g\.onAuth!==\x27function\x27\)return false/.test(prem),
+      'an empty cached user must not be mistaken for an explicit sign-out');
+    assert(authFix.includes('revision !== (Number(window.__kbAccountRevision) || 0)')&&authFix.includes('window.__kbAuthKnown'),
+      'fallback account lookups must not overwrite a newer sign-in');
+    assert(authFix.includes('if (u === undefined) { revalidate(n - 1); return; }'),
+      'an unresolved account lookup must not be converted into a signed-out update');
     assert(/navigate\('home',true\)/.test(app),'a completed sign-in must navigate to Home');
     /* Signing in lands people on the plan screen, so that screen must offer an explicit
        way back into the app — otherwise a free trial feels like a paywall with no exit.

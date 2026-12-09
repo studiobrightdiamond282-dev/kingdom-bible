@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.13';
+const APP='KINGDOM BIBLE',VERSION='1.2.14';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -290,34 +290,65 @@ const PREMIUM_CONFIG={
      here + .env + hub-probe fallback. */
   liveHubUrl:String(process.env.LIVE_HUB_URL||'https://kingdom-bible.onrender.com').trim().replace(/\/+$/,''),
 };
+const AUTH_SESSION_TTL_MS=30*86400000;
 const premiumSessions=new Map();
-function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],analytics:{daily:{}}}}
+const sessionTokenHash=token=>crypto.createHash('sha256').update(String(token)).digest('hex');
+function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],analytics:{daily:{}}}}
 function loadPremiumStore(){
   try{
     const store=Object.assign(blankPremiumStore(),JSON.parse(fs.readFileSync(PREMIUM_CONFIG.storePath,'utf8')));
     if(!store.analytics||typeof store.analytics!=='object')store.analytics={daily:{}};
     if(!store.analytics.daily||typeof store.analytics.daily!=='object'||Array.isArray(store.analytics.daily))store.analytics.daily={};
+    if(!Array.isArray(store.sessions))store.sessions=[];
     return store;
   }catch{return blankPremiumStore()}
 }
 let premiumStore=loadPremiumStore();
-function savePremiumStore(){fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))}
+for(const saved of premiumStore.sessions){
+  if(!saved||! /^[a-f0-9]{64}$/i.test(String(saved.tokenHash||''))||!['user','admin'].includes(saved.role)||!Number.isFinite(Number(saved.expiresAt))||Number(saved.expiresAt)<=Date.now())continue;
+  if(saved.role==='user'&&!saved.userId||saved.role==='admin'&&!saved.email)continue;
+  premiumSessions.set(String(saved.tokenHash),{
+    userId:saved.userId||null,role:saved.role,email:saved.email||'',createdAt:Number(saved.createdAt)||Date.now(),
+    expiresAt:Number(saved.expiresAt),persistent:!!saved.persistent
+  });
+}
+function savePremiumStore(){
+  const now=Date.now();
+  for(const [tokenHash,session]of premiumSessions)if(!session.expiresAt||session.expiresAt<=now)premiumSessions.delete(tokenHash);
+  premiumStore.sessions=[...premiumSessions.entries()].map(([tokenHash,session])=>({
+    tokenHash,userId:session.userId||null,role:session.role,email:session.email||'',createdAt:session.createdAt,
+    expiresAt:session.expiresAt,persistent:!!session.persistent
+  }));
+  fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))
+}
+function createAuthSession(req,res,record,opts={}){
+  const token=crypto.randomBytes(32).toString('hex'),now=Date.now();
+  const session={...record,createdAt:now,expiresAt:now+AUTH_SESSION_TTL_MS};
+  premiumSessions.set(sessionTokenHash(token),session);
+  setSession(req,res,token,opts);
+  return session;
+}
 function uid(prefix){return prefix+'_'+crypto.randomBytes(9).toString('hex')}
 function referralCode(){return 'KB'+crypto.randomBytes(4).toString('hex').toUpperCase()}
 function passwordHash(password){const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(String(password),salt,32).toString('hex')}
 function passwordOk(password,stored){try{const [salt,hash]=String(stored).split(':');const got=crypto.scryptSync(String(password),salt,32);return crypto.timingSafeEqual(got,Buffer.from(hash,'hex'))}catch{return false}}
 function parseCookies(req){return Object.fromEntries(String(req.headers.cookie||'').split(';').map(x=>x.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2))}
 function setSession(req,res,session,opts={}){
-  /* A session cookie dies with the browser. "Keep me signed in" promotes it to a
-     30-day Max-Age cookie so a restart on the ministry laptop does not force a
-     re-login mid-service. The token itself is already 256 bits of randomness and
-     stays HttpOnly, so a longer life does not widen what a script can read. */
-  const secure=String(req.headers?.['x-forwarded-proto']||'').toLowerCase()==='https'||!!req.socket.encrypted;
+  /* The cookie stays HttpOnly and SameSite=Lax. Only "Keep me signed in" gets a
+     30-day browser cookie; the server stores a hash of its token so it can restore
+     the session after a service restart without persisting a reusable bearer token. */
+  const proto=String(req.headers?.['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
+  const secure=proto==='https'||!!req.socket.encrypted;
   const maxAge=opts.remember===false?'':`; Max-Age=${30*86400}`;
   res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/${maxAge}${secure?'; Secure':''}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')}
-function auth(req){const token=parseCookies(req).kb_session;return token?premiumSessions.get(token)||null:null}
+function auth(req){
+  const token=parseCookies(req).kb_session;if(!token)return null;
+  const key=sessionTokenHash(token),session=premiumSessions.get(key);
+  if(session&&session.expiresAt<=Date.now()){premiumSessions.delete(key);savePremiumStore();return null}
+  return session||null;
+}
 /* ---------- Google Identity Services (ID token) verification ----------
    Dependency-free: Node imports a JWK directly, so we fetch Google's signing certs
    and verify the RS256 signature ourselves. The browser is never trusted for the
@@ -747,10 +778,10 @@ const server=http.createServer(async(req,res)=>{
       if(premiumStore.users.some(u=>u.email===email))return json(res,409,{ok:false,error:'An account with this email already exists'});
       const inviter=premiumStore.users.find(u=>u.referralCode===ref&&u.email!==email);const u=startUser(email,name,password,inviter?.referralCode||'');
       if(inviter){addWallet(inviter,100,'signup','Verified referral signup reward',{fromUser:u.id});notifyAdmin('referral.signup',inviter.email+' earned a referral signup reward',{referrer:inviter.id,newUser:u.id})}
-      const token=crypto.randomBytes(32).toString('hex');premiumSessions.set(token,{userId:u.id,role:'user',email:u.email,createdAt:Date.now()});setSession(req,res,token);savePremiumStore();audit('auth.register',u.id,{referred:!!inviter});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});savePremiumStore();audit('auth.register',u.id,{referred:!!inviter});
       return json(res,201,{ok:true,user:publicUser(u),message:'Your 30-day free trial has started'});
     }
-    if(p==='/api/auth/logout'&&req.method==='POST'){const c=parseCookies(req).kb_session;if(c)premiumSessions.delete(c);clearSession(res);return json(res,200,{ok:true})}
+    if(p==='/api/auth/logout'&&req.method==='POST'){const c=parseCookies(req).kb_session;if(c&&premiumSessions.delete(sessionTokenHash(c)))savePremiumStore();clearSession(res);return json(res,200,{ok:true})}
     /* ---------- "Keep me signed in" ----------
        "Remember my password" must never store the password itself: anyone with the
        device could read it straight out of localStorage. Instead the browser keeps
@@ -759,13 +790,13 @@ const server=http.createServer(async(req,res)=>{
        30-day Max-Age cookie that survives a restart. */
     if(p==='/api/auth/login'&&req.method==='POST'){
       const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||''),remember=b.remember!==false;
-      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){const token=crypto.randomBytes(32).toString('hex');premiumSessions.set(token,{role:'admin',email,createdAt:Date.now()});setSession(req,res,token);audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
+      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
       const u=premiumStore.users.find(x=>x.email===email);
       if(!u||!passwordOk(password,u.passwordHash))return json(res,401,{ok:false,error:'Email or password is incorrect'});
       /* A Google-only account has a random throwaway password. Saying so is far more
          use than a bare "incorrect", and avoids sending people round a support loop. */
       if(u.authProvider==='google'&&!u.passwordSet)return json(res,401,{ok:false,error:'This account signs in with Google',useGoogle:true});
-      const token=crypto.randomBytes(32).toString('hex');premiumSessions.set(token,{userId:u.id,role:'user',email:u.email,createdAt:Date.now(),persistent:remember});setSession(req,res,token,{remember});audit('auth.login',u.id,{remember});return json(res,200,{ok:true,user:publicUser(u)});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email,persistent:remember},{remember});audit('auth.login',u.id,{remember});return json(res,200,{ok:true,user:publicUser(u)});
     }
     if(p==='/api/auth/me'&&req.method==='GET'){
       const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
@@ -1010,7 +1041,7 @@ const server=http.createServer(async(req,res)=>{
         u.authProvider='google';u.googleSub=g.sub;u.googlePicture=g.picture;u.passwordSet=false;created=true;
         if(gInviter){addWallet(gInviter,100,'signup','Verified referral signup reward',{fromUser:u.id});notifyAdmin('referral.signup',gInviter.email+' earned a referral signup reward',{referrer:gInviter.id,newUser:u.id})}
       }
-      const token=crypto.randomBytes(32).toString('hex');premiumSessions.set(token,{userId:u.id,role:'user',email:u.email,createdAt:Date.now()});setSession(req,res,token);savePremiumStore();
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});savePremiumStore();
       audit(linked?'auth.google.link':'auth.google',u.id,{provider:'google',created});
       return json(res,created?201:200,{ok:true,user:publicUser(u),message:created?'Welcome — your 30-day free trial has started':linked?'Google sign-in linked to your existing account':'Signed in with Google'});
     }

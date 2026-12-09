@@ -4,6 +4,12 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.14
+
+- **Sign-in handoff is race-safe.** A delayed page-load or background `/api/auth/me` response can no longer overwrite a newer Google/email sign-in and put the blocking gate back. The Continue button also refuses to treat a missing cached user as an explicit sign-out.
+- **Account sessions survive service restarts.** The Node service stores only SHA-256 hashes of session tokens alongside the account store, restores unexpired sessions after restart, and persists logout/revocation. Keep `PREMIUM_STORE_PATH` on Render's mounted persistent disk for this durability.
+- **Installed PWA clients receive the fix.** App and service-worker cache versions are bumped; regression tests cover delayed auth responses and session restore/revocation across a server restart.
+
 ## New in v1.2.13
 
 - **Sign-in is required before using the reader.** The app now holds signed-out and unverified sessions on an accessible sign-in/sign-up screen; successful sign-out returns to that screen. New accounts receive the existing 30-day free trial. The audience-only `/present` capture route remains public for projector/browser-source use.
@@ -394,7 +400,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.13","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.14","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -446,7 +452,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.13 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.14 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
