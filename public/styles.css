@@ -256,8 +256,8 @@ body.presentation-body img{-webkit-user-drag:none;user-drag:none;pointer-events:
 .gate-actions button{width:100%;padding:14px 18px;font-size:14px}
 .gate-note{margin:24px 0 0;font-size:11px;color:var(--muted);line-height:1.7}
 .gate-note a{color:var(--gold)}
-body.gate-open .topbar,body.gate-open .sidebar,body.gate-open .mobile-nav,body.gate-open .quick-fab{display:none!important}
-body.gate-open main{margin-left:0;padding:24px 16px}
+body.gate-open .topbar,body.gate-open .sidebar,body.gate-open .mobile-nav,body.gate-open .quick-fab,body.gate-open #trialBanner{display:none!important}
+body.gate-open main{margin-left:0;padding:24px 16px;min-height:100vh}
 .trial-banner{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;padding:11px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--gold),transparent 62%);background:color-mix(in srgb,var(--gold),transparent 90%);color:var(--ink);font-size:12.5px}
 .trial-banner[hidden]{display:none}
 .trial-banner strong{color:var(--gold)}

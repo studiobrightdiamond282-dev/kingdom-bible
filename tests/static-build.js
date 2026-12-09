@@ -35,6 +35,14 @@ const vercel = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'
 assert.strictEqual(vercel.buildCommand, 'node scripts/build-static.js');
 assert.strictEqual(vercel.outputDirectory, 'dist');
 const route = path => vercel.rewrites.find(x => x.source === path)?.destination;
+const apiProxy=vercel.rewrites.find(x=>x.source==='/api/(.*)');
+assert(apiProxy&&apiProxy.destination==='https://kingdom-bible.onrender.com/api/$1',
+  'Vercel must proxy authenticated app APIs to Render so same-origin session cookies work on the static client');
+assert(vercel.rewrites.indexOf(apiProxy)<vercel.rewrites.findIndex(x=>x.destination==='/index.html'),
+  'the account API proxy must precede the SPA fallback');
+const apiHeaders=vercel.headers.find(x=>x.source==='/api/(.*)')?.headers||[];
+assert(apiHeaders.some(h=>h.key==='Cache-Control'&&h.value==='no-store'),
+  'proxied private account responses must never be cached by the static host');
 assert.strictEqual(route('/admin'), '/admin.html');
 assert.strictEqual(route('/privacy'), '/privacy.html');
 assert.strictEqual(route('/refund'), '/refund.html');

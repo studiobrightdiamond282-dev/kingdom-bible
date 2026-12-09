@@ -4,6 +4,12 @@
 (function () {
   'use strict';
 
+  /* Plugin calls may reject on older Android WebViews or devices that do not
+     implement a particular native capability. Keep startup alive if that happens. */
+  function ignorePluginFailure(call) {
+    try { Promise.resolve(call()).catch(() => {}); } catch (_) {}
+  }
+
   window.KingdomNative = {
     ready: false,
     platform: 'web',
@@ -45,21 +51,21 @@
 
         // Hide splash screen once the app shell is ready
         if (this.Splash && this.Splash.hide) {
-          setTimeout(() => this.Splash.hide().catch(() => {}), 300);
+          setTimeout(() => ignorePluginFailure(() => this.Splash.hide()), 300);
         }
 
-        // Set status bar color to match theme
+        // Set status bar color to match theme; older device implementations may reject it.
         if (this.StatusBar && this.StatusBar.setBackgroundColor) {
-          this.StatusBar.setBackgroundColor({ color: '#07142f' });
+          ignorePluginFailure(() => this.StatusBar.setBackgroundColor({ color: '#07142f' }));
         }
 
         // Network change listeners
         if (this.Network && this.Network.addListener) {
-          this.Network.addListener('networkStatusChange', (status) => {
+          ignorePluginFailure(() => this.Network.addListener('networkStatusChange', (status) => {
             const online = status.connected;
             if (online && this.onOnline) this.onOnline();
             if (!online && this.onOffline) this.onOffline();
-          });
+          }));
         }
 
         this.ready = true;

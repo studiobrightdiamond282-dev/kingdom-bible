@@ -1,15 +1,14 @@
 /* KINGDOM BIBLE — ministry hub detection
    ------------------------------------------------------------------
    The phone remote, the service code, the SSE stream and server-side
-   verse resolution all live in the local Node hub (npm start). A static
-   host such as Vercel serves public/ and nothing else, so the ministry
-   controls are genuinely unavailable there.
+   verse resolution live on the Node ministry hub. Vercel serves the reader
+   shell and proxies app APIs to Render, but deliberately does not proxy
+   /health, so a static reader is never mistaken for a live ministry hub.
 
    The trap this module exists to close: a static host answers GET /health
-   with **200 text/html** (the SPA rewrite catches every unknown path) and
-   with **404** on /api/*. A status-code check therefore reports a dead hub
-   as "live". A hub is only ever considered real when the body is JSON that
-   carries our own application marker.
+   with **200 text/html** (the SPA rewrite catches every unknown path). A
+   status-code check therefore reports a dead hub as "live". A hub is only
+   ever considered real when the body is JSON carrying our app marker.
 
    Dependency-free and DOM-free so it can be unit tested in Node, exactly
    like qr.js. Exposes window.KingdomHub. */
