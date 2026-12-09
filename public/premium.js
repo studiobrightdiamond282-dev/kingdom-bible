@@ -148,16 +148,22 @@ async function load(){
     return undefined;
   }
 }
-function accountServiceUrl(){
+function accountServiceUrl(mode){
   const host=String(g.KingdomHub?.LIVE_HUB_URL||'https://kingdom-bible.onrender.com').replace(/\/+$/,'');
-  return host+'/?upgrade=1';
+  const url=new URL('/',host),current=new URLSearchParams(location.search);
+  if(mode==='login'||mode==='register')url.searchParams.set('auth',mode);
+  else url.searchParams.set('upgrade','1');
+  for(const key of ['ref','admin','reference','trxref']){const value=current.get(key);if(value)url.searchParams.set(key,value)}
+  return url.toString();
 }
-function showAccountServiceNotice(){
-  const url=accountServiceUrl();
+function showAccountServiceNotice(mode){
+  const url=accountServiceUrl(mode);
   const copy=apiState==='static'
-    ?'This Vercel reader is a static, offline-capable Bible app. Sign-in, subscriptions, referral earnings, and account settings are hosted on the live Kingdom Bible service.'
-    :'The account service is not reachable from this page right now. Your Bible reading and local notes remain available; retry on the live Kingdom Bible service.';
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT SERVICE</div><h2>Continue on the live service</h2><p>${esc(copy)}</p></div><button class="close-btn" data-premium-close aria-label="Close">×</button></div><div class="notice">Your saved reading, notes, bookmarks, and prayers stay in this browser. Opening the live service does not move or upload them.</div><div class="modal-actions"><button class="secondary-btn" data-premium-close>Stay in the reader</button><a class="primary-btn" href="${esc(url)}" target="_blank" rel="noopener">Open account service</a></div>`);
+    ?'This copy of KINGDOM BIBLE cannot reach its account API. Sign-in is required; continue on the live service to create an account or sign in.'
+    :'The account service could not be reached. Retry here or continue on the live KINGDOM BIBLE service.';
+  const action=mode==='register'?'Create account on the live service':mode==='login'?'Sign in on the live service':'Open the live account service';
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT SERVICE</div><h2>Account verification required</h2><p>${esc(copy)}</p></div><button class="close-btn" data-premium-close aria-label="Close">×</button></div><div class="notice">Local reading data is not uploaded or transferred between sites. If you continue on the live service, data saved on this site stays here.</div><div class="modal-actions"><button class="secondary-btn" id="accountRetry">Retry connection</button><a class="primary-btn" href="${esc(url)}">${esc(action)}</a></div>`);
+  const retry=root()?.querySelector('#accountRetry');if(retry)retry.onclick=()=>{apiState='unknown';mode?openAuth(mode):open()}
 }
 /* After Paystack redirects back from payment, the URL contains ?reference=xxx.
    Verify the payment with the server and update the account if successful. */
@@ -221,12 +227,12 @@ function referralBlock(role){
   return`<div class="referral-box"><strong>Earn with referrals</strong><p>Share your link. You receive ₦100 for a verified signup and 10% of their first successful subscription payment. 1 point equals ₦1. Withdrawals are reviewed by an administrator and paid within three working days.</p><div class="referral-link-row"><input id="referralLink" class="referral-input" readonly value="${esc(referralLink())}" aria-label="Your referral link"></div><div class="referral-actions"><button class="secondary-btn small-btn" id="copyReferral">Copy link</button><button class="primary-btn small-btn" id="shareReferral">Share app</button><button class="secondary-btn small-btn" id="withdrawOpen">Withdraw</button></div></div>`;
 }
 function paymentNotice(){if(config?.paystackReady||user?.role==='admin')return'';return`<div class="premium-notice premium-payment-offline" role="status"><strong>Secure checkout is unavailable right now.</strong> No payment can be started here. Please contact <a href="${esc(supportText('Help with KINGDOM BIBLE subscription checkout'))}" target="_blank" rel="noopener">support</a> while payment settings are checked.</div>`}
-function open(){load().then(async()=>{if(apiState!=='online'){showAccountServiceNotice();return}await verifyPendingPayment();user?account():landing()})}
+function open(){load().then(async()=>{if(apiState!=='online'){showAccountServiceNotice('upgrade');return}await verifyPendingPayment();user?account():landing()})}
 /* Open sign-in or sign-up DIRECTLY, skipping the plan screen. The welcome gate
    had two different promises ("Create free account" and "I already have an
    account") but both funnelled into open(), so both landed on the same generic
    Premium window and neither matched what the reader had clicked. */
-function openAuth(mode){load().then(()=>{if(apiState!=='online'){showAccountServiceNotice();return}user?account():auth(mode==='login'?'login':'register')})}
+function openAuth(mode){const intent=mode==='login'?'login':'register';load().then(()=>{if(apiState!=='online'){showAccountServiceNotice(intent);return}user?account():auth(intent)})}
 function landing(){shell(`<div class="modal-head"><div><div class="eyebrow">KINGDOM BIBLE PRO</div><h2>Grow deeper. Serve better.</h2><p>Start with a 30-day free trial. We show a warning when seven days remain.</p></div><button class="close-btn" data-premium-close>×</button></div><div class="premium-notice"><strong>Fair and clear:</strong> subscriptions are charged through Paystack. AI access uses fair-use monthly allowances so you are never exposed to an unexpected bill. Read our <a href="/privacy" target="_blank">Privacy Policy</a> and <a href="/refund" target="_blank">Refund Policy</a>.</div>${paymentNotice()}<div class="premium-plans">${planCards()}</div><div class="premium-footer"><button class="secondary-btn" id="premiumLogin">Sign in</button><button class="primary-btn" id="premiumRegister">Start free trial</button><a href="${esc(supportText())}" target="_blank" rel="noopener">Questions? WhatsApp support</a></div>`);
   root().querySelector('#premiumLogin').onclick=()=>auth('login');root().querySelector('#premiumRegister').onclick=()=>auth('register');bindAdminPlanNotice();bindBuy();}
 function auth(mode){

@@ -157,7 +157,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.12','package.json version');
+assert.equal(pkg.version,'1.2.13','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
@@ -168,30 +168,27 @@ assert(sw.includes('/present')&&sw.includes('network only'),'service worker must
 /* the presenter must not fall back to a code-less, localhost-only display URL */
 assert(!/window\.open\('\/present'/.test(app),'presenter must open the LAN display URL with the service code');
 
-/* ---- guest access: essential Bible reading must never be behind an account ----
-   A signed-out visitor used to get a full-screen gate that replaced #main, so no
-   Bible, no service worker, no install prompt and no offline support. */
-assert(!/function showSignInGate/.test(app),'the full-screen sign-in gate must not replace the application for signed-out readers');
-assert(!/showSignInGate\(\)/.test(app),'nothing may re-open the gate, including the sign-out path');
+/* ---- required account access: no reader route renders before sign-in ---- */
+assert(/function showSignInGate\(\)/.test(app),'signed-out users must receive a full-screen account gate');
+assert(/if\(!accountState\.signedIn\)\{showSignInGate\(\);return\}/.test(app),'route navigation must fail closed while signed out');
+assert(/window\.addEventListener\('keydown',e=>\{\s*if\(!accountState\.signedIn\)return/.test(app),'keyboard shortcuts must not open app features behind the sign-in gate');
 const initSrc=app.slice(app.indexOf('async function init()'),app.indexOf('function renderNav()'));
-assert(!/if\(!accountState\.signedIn\)\{[^}]*return/.test(initSrc),'init() must not return early for a signed-out visitor');
-assert(/loadHub|navigate\(/.test(initSrc),'init() must still navigate for every visitor');
-/* Removing the reading gate must NOT have removed the guards on other people's data. */
-assert(/if\(!accountState\.signedIn\)\{box\.innerHTML='[\s\S]{0,200}?Sign in to see your referral earnings/.test(app),'the referral wallet must stay hidden from signed-out visitors');
-assert(/registerPWA\(\); networkStatus\(\);/.test(app),'the service worker and network status must be set up for guests too');
-assert(/clearSignInGate\(\);\s*[\r\n]+\s*paintTrialBanner\(\);/.test(app),'init() must tear the gate down and paint the banner for every visitor');
-assert(/s\.status==='signed_out'/.test(app),'the banner must have a signed-out state, not only trial/expired');
-assert(/status==='unknown'/.test(app),'the banner must stay hidden while the session is unresolved so a signed-in reader never sees the guest invite flash');
-assert(/kb\.bannerDismissed\.v1/.test(app),'the guest banner must be dismissible and remember the dismissal');
-assert(/data-banner-x/.test(app),'the guest banner must carry a dismiss control');
-assert(/data-open-auth="register"/.test(app)&&/data-open-auth="login"/.test(app),'the guest banner must offer both create-account and sign-in');
-assert(/openAuth/.test(app),'the guest banner buttons must open the form they promise, via openAuth');
-assert(/body\.gate-open[^{]*\.quick-fab\{display:none!important\}/.test(css),'the floating quick-action button must never sit on top of a full-screen gate');
+assert(/showSignInGate\(\);\s*registerPWA\(\);networkStatus\(\);/.test(initSrc),'the gate appears before account loading while install and network support still initialize');
+assert(/if\(!accountState\.signedIn\)\{[\s\S]*?showSignInGate\(\);[\s\S]*?return/.test(initSrc),'init() must not render a reader route without a verified account');
+assert(/presenting\(\)\)[\s\S]*?renderPresentation\(\);return/.test(initSrc),'the capture-only audience display remains usable for projection');
+assert(/data-open-auth="register"/.test(app)&&/data-open-auth="login"/.test(app),'the account gate offers both registration and sign-in');
+assert(/New accounts receive a 30-day free trial/.test(app),'the gate explains the included free month');
+assert(/Notes and reading progress stay in this browser; they are not synced to your account/.test(app),'the gate accurately discloses that reading data remains local and is not synced');
+assert(/Sign-in is required before opening the reader/.test(fs.readFileSync(path.join(pub,'offline.html'),'utf8')),'the offline fallback must not promise access that requires account verification');
+assert(!/Bible reading is free/.test(app),'signed-out users must not be promised guest reader access');
+assert(/registerPWA\(\);networkStatus\(\);/.test(initSrc),'the service worker and network status still initialize while the gate is shown');
+assert(css.includes('body.gate-open .quick-fab,body.gate-open #trialBanner{display:none!important}')&&css.includes('body.gate-open #trialBanner'),'application controls and trial banners stay hidden behind the gate');
+assert(/function cloneDefault\(\).*typeof structuredClone/.test(app),'app state has a JSON fallback for older Android WebViews');
 
 /* ---- Google sign-in must actually be reachable under the CSP ---- */
 assert(/function openAuth\(mode\)/.test(premJsSrc),'premium.js must offer a direct sign-in/sign-up entry point');
 assert(/g\.KingdomPremium=\{open,openAuth/.test(premJsSrc),'openAuth must be exported on window.KingdomPremium');
-assert(premJsSrc.includes("if(apiState!=='online'){showAccountServiceNotice();return}user?account():auth(mode==='login'?'login':'register')"),'openAuth must open login on the live service and explain the static/offline state');
+assert(premJsSrc.includes("if(apiState!=='online'){showAccountServiceNotice(intent);return}user?account():auth(intent)"),'openAuth must preserve the requested sign-in mode and explain account-service failures');
 for(const [name,src] of [['server.js',serverSrc1],['vercel.json',vercelCfg]]){
   assert(/script-src[^;]*https:\/\/accounts\.google\.com/.test(src),`${name} CSP must allow the Google Identity Services script`);
   assert(/connect-src[^;]*https:\/\/accounts\.google\.com/.test(src),`${name} CSP must allow Google sign-in network calls`);

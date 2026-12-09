@@ -25,7 +25,7 @@ function env(opts={}){
   const e={route:opts.route||'home',rendered:0,closed:false,history,
     btn,location:{pathname:opts.pathname||'/',search:opts.search||'',hash:''}};
   const ctx={
-    console,URLSearchParams,location:e.location,history,NAV:[['home','H','Home'],['bible','B','Bible']],
+    console,URLSearchParams,location:e.location,history,accountState:{signedIn:true},NAV:[['home','H','Home'],['bible','B','Bible']],
     $:sel=>sel==='#backBtn'?btn:(sel==='#modalRoot'?modal:{textContent:'',classList:{toggle(){}}}),
     $$:()=>[],
     closeModal(){e.closed=true},

@@ -7,10 +7,13 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.2.12';
+const APP_VERSION='1.2.13';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
 let state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''};
-function loadState(){try{return deepMerge(structuredClone(DEFAULT),JSON.parse(localStorage.getItem(LS)||'{}'))}catch{return structuredClone(DEFAULT)}}
+/* A fallback is required for older Android System WebView builds that do not
+   implement structuredClone. DEFAULT contains only JSON-safe data. */
+function cloneDefault(){return typeof structuredClone==='function'?structuredClone(DEFAULT):JSON.parse(JSON.stringify(DEFAULT))}
+function loadState(){try{return deepMerge(cloneDefault(),JSON.parse(localStorage.getItem(LS)||'{}'))}catch{return cloneDefault()}}
 function deepMerge(a,b){for(const k in b){if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k]))deepMerge(a[k],b[k]);else a[k]=b[k]}return a}
 function save(){localStorage.setItem(LS,JSON.stringify(state)); updateProfileBits()}
 /* Persist without touching the DOM. Voice Mode calls save() several times a
@@ -38,27 +41,35 @@ function applyAccount(u){if(u===undefined)return false;accountState=u?{signedIn:
    staring at the welcome screen with no way to move. */
 function clearSignInGate(){document.body.classList.remove('gate-open');$$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display=''});const gate=$('.signin-gate');if(gate)gate.remove()}
 function freeOnly(){return accountState.status==='expired'||accountState.status==='signed_out'}
-/* One banner, four states. A signed-out reader gets an invitation, not a wall:
-   the app is already fully rendered behind it, and both buttons open the form
-   they actually promise. */
+/* Signed-out visitors must not see any reader content or navigate behind a banner.
+   The gate is shown before account verification and remains until the server confirms
+   a session. New accounts receive the existing 30-day trial from the account service. */
+function showSignInGate(){
+  if(accountState.signedIn){clearSignInGate();return}
+  document.body.classList.add('gate-open');
+  $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
+  route='home';
+  $('#main').innerHTML=`<section class="signin-gate" aria-labelledby="signinTitle">
+    <img class="gate-logo" src="/assets/logo.png" alt="" width="104" height="104">
+    <div class="eyebrow">WELCOME TO KINGDOM BIBLE</div>
+    <h1 id="signinTitle">Sign in to continue</h1>
+    <p class="lead">Create an account or sign in before opening the Bible, study tools, prayer journal, and Ministry Mode.</p>
+    <div class="gate-actions">
+      <button class="primary-btn" type="button" data-open-auth="register">Create a free account</button>
+      <button class="secondary-btn" type="button" data-open-auth="login">I already have an account</button>
+    </div>
+    <p class="gate-note">New accounts receive a 30-day free trial. Notes and reading progress stay in this browser; they are not synced to your account.</p>
+  </section>`;
+}
 function paintTrialBanner(){
   const el=$('#trialBanner');if(!el)return;const s=accountState;
-  /* 'unknown' = session not resolved yet (slow data / first paint). Never flash
-     the guest invite for a signed-in reader, and never trap them behind it:
-     stay hidden until applyAccount() reports a real state. */
-  if(!s||s.status==='unknown'){el.hidden=true;el.innerHTML='';return}
-  try{if(s.status==='signed_out'&&localStorage.getItem('kb.bannerDismissed.v1')==='1'){el.hidden=true;el.innerHTML='';return}}catch{}
+  if(!s||s.status==='unknown'||s.status==='signed_out'){el.hidden=true;el.innerHTML='';return}
   const put=(html,wire)=>{el.hidden=false;el.innerHTML=html;wire&&wire()};
   const toPremium=()=>{el.querySelector('[data-open-premium]').onclick=()=>window.KingdomPremium?.open()};
-  if(s.status==='signed_out')return put(`<span>📖 <strong>Bible reading is free.</strong> Create a free account to sync across devices and open Ministry Mode.</span><button class="secondary-btn small-btn" data-open-auth="register">Create free account</button><button class="text-btn" data-open-auth="login">Sign in</button><button class="icon-btn" data-banner-x aria-label="Dismiss" title="Dismiss" style="margin-left:auto;width:28px;height:28px;font-size:16px;line-height:1">×</button>`,()=>{$$('[data-open-auth]',el).forEach(b=>b.onclick=()=>window.KingdomPremium?.openAuth?.(b.dataset.openAuth));const x=el.querySelector('[data-banner-x]');if(x)x.onclick=()=>{try{localStorage.setItem('kb.bannerDismissed.v1','1')}catch{};el.hidden=true;el.innerHTML=''}});
   if(s.status==='trial'&&s.daysRemaining<=7)return put(`<span>⏳ <strong>${s.daysRemaining} day${s.daysRemaining===1?'':'s'} left</strong> in your free trial.</span><button class="secondary-btn small-btn" data-open-premium>Choose a plan</button>`,toPremium);
   if(s.status==='expired')return put(`<span>🔒 Your free trial has ended. You have free reading access.</span><button class="secondary-btn small-btn" data-open-premium>See subscription plans</button>`,toPremium);
   el.hidden=true;el.innerHTML='';
 }
-/* There is deliberately no full-screen sign-in gate any more. It replaced the whole
-   application for signed-out visitors, which meant no Bible, no service worker, no
-   install prompt and no offline support - even though Bible reading is free. The app
-   now always renders; the banner above is the invitation to create an account. */
 const NAV=[['home','⌂','Home'],['bible','▤','Bible'],['study','✦','Study'],['search','⌕','Search'],['prayer','♧','Prayer'],['devotional','☼','Devotional'],['plans','◫','Plans'],['ministry','▣','Ministry'],['profile','○','Profile']];
 const QUICK=[['bible','▤','Read Bible'],['search','⌕','Search'],['study','✦','Study'],['prayer','♧','Pray'],['bible','◉','Listen'],['plans','◇','Memorize'],['study','✏','Sermon'],['ministry','▣','Present']];
 const TR={kjv:'KJV',asv:'ASV',web:'WEB'};
@@ -83,30 +94,43 @@ function consumeUpgradeIntent(){
   try{history.replaceState(history.state,'',url.pathname+url.search+url.hash)}catch{return false}
   return true;
 }
+function consumeAuthIntent(){
+  const url=new URL(location.href),mode=url.searchParams.get('auth');
+  if(mode!=='login'&&mode!=='register')return '';
+  url.searchParams.delete('auth');
+  if(typeof history==='undefined'||typeof history.replaceState!=='function')return mode;
+  try{history.replaceState(history.state,'',url.pathname+url.search+url.hash)}catch{return mode}
+  return mode;
+}
 async function init(){
   updateProfileBits();
-  /* Capture beforeinstallprompt before a slow library fetch can delay setup. */
+  /* Capture install prompts early, but keep the reader locked until the server
+     confirms an account session. The audience-only /present capture route remains
+     public so a presenter can share a projection with a room. */
   preparePwaInstall();
-  try{books=(await (await fetch('/data/books.json')).json()).books}catch(e){$('#main').innerHTML=`<div class="empty-state"><h3>Unable to load Bible library</h3><p>${esc(e.message)}</p></div>`;return}
-  renderNav(); bindGlobal();
-  if(location.pathname.startsWith('/present')||new URLSearchParams(location.search).has('present')){if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage('presentation');renderPresentation();return}
-  /* Splash -> account. The presentation surface is a capture target for the
-     projector and must never be gated, so it returns above. A signed-out visitor
-     is NOT stopped here: the early return that used to sit on this line meant a
-     guest never got the service worker, the install prompt, offline support or a
-     single word of Scripture. Entitlement stays enforced on server.js. */
+  renderNav();bindGlobal();
+  if(presenting()){if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage('presentation');renderPresentation();return}
+  showSignInGate();
+  registerPWA();networkStatus();
+  /* Verify before fetching/rendering any reader route. A failed or unreachable
+     account service stays locked; it must never silently become guest access. */
   try{const u=await window.KingdomPremium?.load();if(u!==undefined)applyAccount(u)}catch{}
-  clearSignInGate();
-  paintTrialBanner();
-  /* Slow 4G: the fetch above can still be in flight when this runs (load()
-     swallows its own errors and may resolve null early). Re-check once the
-     session actually settles so a signed-in reader never keeps the guest
-     banner, and a guest always gets it. applyAccount(undefined) is a no-op. */
+  /* A second attempt recovers from a transient/cold-start failure without ever
+     flashing the reader behind the gate. */
   try{const u2=await window.KingdomPremium?.load?.();if(applyAccount(u2))paintTrialBanner()}catch{}
-  const hash=location.hash.slice(1),valid=NAV.some(n=>n[0]===hash.split('/')[0]); navigate(valid?hash:'home',false);
-  registerPWA(); networkStatus();
-  const intent=new URLSearchParams(location.search),openUpgrade=consumeUpgradeIntent();
-  if(intent.get('admin')==='1'){if(accountState.role==='admin')location.replace('/admin');else window.KingdomPremium?.openAuth?.('login')}
+  const params=new URLSearchParams(location.search),adminIntent=params.get('admin')==='1',authIntent=consumeAuthIntent();
+  if(!accountState.signedIn){
+    showSignInGate();paintTrialBanner();
+    if(adminIntent)window.KingdomPremium?.openAuth?.('login');
+    else if(authIntent)window.KingdomPremium?.openAuth?.(authIntent);
+    return;
+  }
+  clearSignInGate();paintTrialBanner();
+  try{books=(await (await fetch('/data/books.json')).json()).books}catch(e){$('#main').innerHTML=`<div class="empty-state"><h3>Unable to load Bible library</h3><p>${esc(e.message)}</p></div>`;return}
+  const hash=location.hash.slice(1),valid=NAV.some(n=>n[0]===hash.split('/')[0]);navigate(valid?hash:'home',false);
+  const openUpgrade=consumeUpgradeIntent();
+  if(adminIntent){if(accountState.role==='admin')location.replace('/admin');else window.KingdomPremium?.openAuth?.('login')}
+  else if(authIntent)window.KingdomPremium?.openAuth?.(authIntent);
   else if(openUpgrade)window.KingdomPremium?.open?.();
 }
 function renderNav(){
@@ -115,17 +139,20 @@ function renderNav(){
   $('#mobileNav').innerHTML=mob.map(n=>`<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
 }
 function bindGlobal(){
-  document.addEventListener('click',e=>{const r=e.target.closest('[data-route]');if(r){e.preventDefault();navigate(r.dataset.route)}const c=e.target.closest('[data-close]');if(c)closeModal()});
+  document.addEventListener('click',e=>{
+    const auth=e.target.closest('[data-open-auth]');
+    if(auth){e.preventDefault();window.KingdomPremium?.openAuth?.(auth.dataset.openAuth);return}
+    const r=e.target.closest('[data-route]');if(r){e.preventDefault();navigate(r.dataset.route);return}
+    const c=e.target.closest('[data-close]');if(c)closeModal();
+  });
   /* Premium sign-in (Google, email, register) finishes inside a modal. When it
-     succeeds we must refresh identity, drop the welcome gate and repaint the trial
-     banner — otherwise the reader stays on the gate with no navigation. */
+     succeeds we explicitly drop the required-auth gate and repaint trial details. */
   window.KingdomPremium&&(window.KingdomPremium.onAuth=u=>{
-    /* u === null means the account was signed out. Everything the account
-       unlocked goes away, but the reader stays in the app on free reading
-       access and the banner invites them back. */
-    if(!u){applyAccount(null);updateProfileBits();paintTrialBanner();bindNotifications();
-      if(new URLSearchParams(location.search).get('admin')==='1'){window.KingdomPremium?.openAuth?.('login');return}
-      navigate('home',true);return}
+    /* Signing out immediately returns to the blocking sign-in screen; no reader
+       route remains available until a server-confirmed session is restored. */
+    if(!u){applyAccount(null);updateProfileBits();paintTrialBanner();bindNotifications();showSignInGate();
+      if(new URLSearchParams(location.search).get('admin')==='1')window.KingdomPremium?.openAuth?.('login');
+      return}
     applyAccount(u);clearSignInGate();updateProfileBits();paintTrialBanner();bindNotifications();
     const adminLogin=new URLSearchParams(location.search).get('admin')==='1';
     if(adminLogin&&u.role==='admin'){location.replace('/admin');return}
@@ -180,6 +207,7 @@ $('#notifBtn')&&bindNotifications();
      always fires — so the button never gets stranded visible or invisible. */
   window.addEventListener('popstate',paintBackBtn);
   window.addEventListener('keydown',e=>{
+    if(!accountState.signedIn)return;
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommand();return}
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     const t=e.target;
@@ -217,7 +245,7 @@ function goBack(){
      ping-ponging between Home and the deep link forever. */
   if(route!=='home'){if(typeof history.replaceState==='function')history.replaceState({depth:0},'','#home');navigate('home',false)}
 }
-function navigate(to,push=true){route=to.split('/')[0]||'home';if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage(route);if(push)history.pushState({depth:backDepth()+1},'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();renderRoute(to);scrollTo(0,0);paintBackBtn()}
+function navigate(to,push=true){if(!accountState.signedIn){showSignInGate();return}route=to.split('/')[0]||'home';if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage(route);if(push)history.pushState({depth:backDepth()+1},'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();renderRoute(to);scrollTo(0,0);paintBackBtn()}
 function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
 async function loadBook(tr,bi){const key=tr+':'+bi;if(bookCache.has(key))return bookCache.get(key);
   /* Two callers asking for the same unopened book at once (voice dispatch plus
@@ -306,7 +334,7 @@ async function renderHome(){
     <div class="section-head"><div><h2>Today with God</h2><p>Personal activity only — never a measure of spiritual worth.</p></div></div>
     <div class="home-stats"><div class="card stat-card"><span class="stat-icon">♨</span><div><strong>${streak()}</strong><small>day reading streak</small></div></div><div class="card stat-card"><span class="stat-icon">▤</span><div><strong>${state.chaptersRead.length}</strong><small>chapters read</small></div></div><div class="card stat-card"><span class="stat-icon">♡</span><div><strong>${Object.keys(state.bookmarks).length}</strong><small>verses saved</small></div></div><div class="card stat-card"><span class="stat-icon">♧</span><div><strong>${state.prayers.length}</strong><small>prayer entries</small></div></div></div>
     <div class="section-head"><div><h2>Quick actions</h2><p>Scripture-centered tools, one tap away.</p></div></div><div class="quick-grid">${QUICK.map(q=>`<button class="quick-card" data-route="${q[0]}"><span>${q[1]}</span><strong>${q[2]}</strong></button>`).join('')}</div>
-    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.12" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.12" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
+    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.13" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.13" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
     <div class="section-head"><div><h2>Your next step</h2><p>A gentle rhythm for today.</p></div></div><div class="card" style="padding:20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="stat-icon">◇</div><div style="flex:1;min-width:220px"><strong>Memory verse · ${dv.ref}</strong><p style="margin:4px 0;color:var(--muted);font-size:12px">Read it aloud, hide key words, then recall it from memory.</p></div><button class="secondary-btn" id="memoryStart">Begin practice</button></div>
   </div>`;
   const resume=()=>{state.reader={...last};navigate('bible')};$('#resumeTop').onclick=resume;$('#resumeReading').onclick=resume;$('#homeUpgrade').onclick=()=>window.KingdomPremium?.open();const hw=$('#homeWhatsApp');if(hw)hw.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
@@ -966,7 +994,7 @@ async function loadWalletPanel(){
 }
 function openEditProfile(){modal(`<div class="modal-head"><div><h2>Edit profile</h2><p>Personalize your local experience.</p></div><button class="close-btn" data-close>×</button></div><div class="form-grid"><div class="field full"><label>Name</label><input id="profileName" value="${esc(state.profile.name)}"></div><div class="field"><label>Reading time</label><input type="time" id="profileTime" value="${state.profile.readingTime}"></div><div class="field"><label>Translation</label><select id="editTr">${translationOptions(state.profile.translation)}</select></div></div><div class="modal-actions"><button class="primary-btn" id="saveProfile">Save profile</button></div>`);$('#saveProfile').onclick=()=>{state.profile.name=$('#profileName').value.trim()||'Reader';state.profile.readingTime=$('#profileTime').value;state.profile.translation=$('#editTr').value;save();closeModal();renderProfile();toast('Profile updated','success')}}
 function exportData(){const blob=new Blob([JSON.stringify({...state,exportedAt:new Date().toISOString(),app:'KINGDOM BIBLE v'+(window.KingdomPremium?.config?.()?.appVersion||APP_VERSION)},null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`kingdom-bible-data-${today()}.json`;a.click();URL.revokeObjectURL(a.href);toast('Personal data exported')}
-function confirmClear(){modal(`<div class="modal-head"><div><h2>Clear local data?</h2><p>This cannot be undone.</p></div><button class="close-btn" data-close>×</button></div><p>This permanently removes bookmarks, notes, highlights, prayer entries, reading progress, and settings from this browser.</p><div class="modal-actions"><button class="secondary-btn" data-close>Cancel</button><button class="danger-btn" id="confirmClear">Clear everything</button></div>`);$('#confirmClear').onclick=()=>{localStorage.removeItem(LS);state=structuredClone(DEFAULT);save();closeModal();navigate('home');toast('Local data cleared')}}
+function confirmClear(){modal(`<div class="modal-head"><div><h2>Clear local data?</h2><p>This cannot be undone.</p></div><button class="close-btn" data-close>×</button></div><p>This permanently removes bookmarks, notes, highlights, prayer entries, reading progress, and settings from this browser.</p><div class="modal-actions"><button class="secondary-btn" data-close>Cancel</button><button class="danger-btn" id="confirmClear">Clear everything</button></div>`);$('#confirmClear').onclick=()=>{localStorage.removeItem(LS);state=cloneDefault();save();closeModal();navigate('home');toast('Local data cleared')}}
 
 /* MEMORY, COMMANDS, PWA */
 function openMemory(v){let step=0;const words=v.text.split(' ');const draw=()=>{const hidden=words.map((w,i)=>step===0?w:step===1&&i%4===0?'_____':step===2&&i%2===0?'_____':step>=3?'_____':w).join(' ');modal(`<div class="modal-head"><div><div class="eyebrow">MEMORY PRACTICE · STEP ${step+1} OF 4</div><h2>${esc(v.ref)}</h2></div><button class="close-btn" data-close>×</button></div><div class="selected-passage" style="font:21px/1.9 var(--scripture)">${esc(hidden)}</div><p style="color:var(--muted);font-size:12px">${['Read the verse aloud slowly.','Recall the missing words.','More words are now hidden.','Recite the entire verse from memory.'][step]}</p><div class="modal-actions"><button class="secondary-btn" id="memoryReveal">Reveal</button><button class="primary-btn" id="memoryNext">${step===3?'Finish':'Next step'}</button></div>`);$('#memoryReveal').onclick=()=>{$('.selected-passage').textContent=v.text};$('#memoryNext').onclick=()=>{if(step<3){step++;draw()}else{closeModal();toast('Practice complete — keep returning to the Word','success')}}};draw()}

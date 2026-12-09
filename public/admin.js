@@ -412,7 +412,7 @@ function openGrant(userId){
       const forever=form.get('forever')==='on',plan=String(form.get('plan')||''),payload={plan,forever};
       if(!forever){
         const durationAmount=Number(form.get('durationAmount')),durationUnit=String(form.get('durationUnit')||''),limits={days:36500,months:1200,years:100};
-        if(!Object.hasOwn(limits,durationUnit)||!Number.isSafeInteger(durationAmount)||durationAmount<1||durationAmount>limits[durationUnit])throw Error('Enter a valid whole-number duration for the selected unit.');
+        if(!Object.prototype.hasOwnProperty.call(limits,durationUnit)||!Number.isSafeInteger(durationAmount)||durationAmount<1||durationAmount>limits[durationUnit])throw Error('Enter a valid whole-number duration for the selected unit.');
         payload.durationAmount=durationAmount;payload.durationUnit=durationUnit;
       }
       await api('/api/admin/users/'+encodeURIComponent(userId)+'/entitlement',{method:'POST',body:JSON.stringify(payload)});

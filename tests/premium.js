@@ -16,6 +16,8 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   await ready();
   const cfg=await request('/api/premium/config');assert.equal(cfg.body.trialDays,30);assert.deepStrictEqual(Object.fromEntries(cfg.body.plans.map(p=>[p.id,p.price])),{silver:2500,gold:5000,premium:10000,unlimited:20000},'monthly plan prices remain unchanged');assert(cfg.body.plans.every(p=>p.period==='month'),'all subscription tiers remain monthly');assert.equal(cfg.body.referral.signupNaira,100);assert.equal(cfg.body.paystackReady,false,'checkout must report missing Paystack keys instead of appearing live');assert.equal(cfg.body.paystackPublicKey,'','an unpaired public key is not exposed');assert.equal(cfg.body.passwordResetEmailEnabled,false,'email recovery is disabled until a verified sender is configured');
   const a=await request('/api/auth/register',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',name:'A'})});assert.equal(a.r.status,201);assert(a.body.user.trialEndsAt);assert(a.cookie);
+  const storedTrial=JSON.parse(fs.readFileSync(store,'utf8')).users.find(user=>user.id===a.body.user.id);
+  assert.equal(storedTrial.trialEndsAt-storedTrial.trialStartedAt,30*86400000,'new accounts receive the full 30-day free month');
   const checkoutOff=await request('/api/payments/initialize',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({plan:'silver'})});assert.equal(checkoutOff.r.status,503,'checkout without real Paystack keys must fail closed');assert.match(checkoutOff.body.error,/Paystack checkout needs both a public key and a server-side secret key/);
   const b=await request('/api/auth/register',{method:'POST',body:JSON.stringify({email:'b@example.com',password:'password-b',name:'B',referralCode:a.body.user.referralCode})});assert.equal(b.r.status,201);
   const aMe=await request('/api/auth/me',{headers:{cookie:a.session}});assert.equal(aMe.body.user.walletBalance,100);
@@ -49,7 +51,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
       else{const day=d.getUTCDate();d.setUTCDate(1);if(unit==='months')d.setUTCMonth(d.getUTCMonth()+amount);else d.setUTCFullYear(d.getUTCFullYear()+amount);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last));}
       return d.getTime();
     };
-    for(const duration of [{durationAmount:7,durationUnit:'days'},{durationAmount:1,durationUnit:'months'},{durationAmount:1,durationUnit:'years'}]){
+    for(const duration of [{durationAmount:7,durationUnit:'days'},...[1,2,6,12].map(durationAmount=>({durationAmount,durationUnit:'months'})),{durationAmount:1,durationUnit:'years'}]){
       const result=await request(endpoint,{method:'POST',headers:{cookie:admin.session},body:JSON.stringify({plan:'gold',...duration})});
       assert.equal(result.r.status,200,result.body.error);
       const stored=JSON.parse(fs.readFileSync(store,'utf8')).users.find(user=>user.id===testUser.body.user.id).subscription;
@@ -147,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.12');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.13');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.12',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.13',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -279,7 +281,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert(appjs.includes("onPasswordReset=msg=>{toast(msg||'Password updated")&&appjs.includes("openAuth('login')"),'successful recovery must take the user back to sign-in with the remembered email');
   assert(premiumjsText.includes('passwordResetEmailEnabled')&&premiumjsText.includes('check your inbox'),'self-service recovery must show email instructions when a provider is configured');
   assert(premiumjsText.includes('paystackReady')&&premiumjsText.includes('Checkout unavailable'),'subscription buttons must fail closed when Paystack is not configured');
-  assert(premiumjsText.includes("return host+'/?upgrade=1'")&&premiumjsText.includes('Open account service'),'the static reader must direct signup/recovery to the live account service');
+  assert(premiumjsText.includes("url.searchParams.set('auth',mode)")&&premiumjsText.includes('accountServiceUrl(mode)')&&premiumjsText.includes("'ref','admin','reference','trxref'"),'an account-service fallback must preserve the requested sign-in mode and referral/admin intent');
 
   /* ---- the icons must be derived from the real logo, not a stand-in mark ---- */
   for(const icon of ['/favicon.svg','/icons/icon-192.png','/icons/maskable-512.png','/favicon.png']){
@@ -368,10 +370,10 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
     assert(/if\s*\(\s*!errorBox\.parentNode\s*\)/.test(prem),
       'a Google sign-in error must not append a duplicate error box on every retry');
     /* applyAccount used to re-assign KingdomPremium.onAuth, silently replacing the
-       shell handler: the gate never closed on signup and sign-out did nothing. */
+       shell handler: sign-in could not clear the gate and sign-out did not restore it. */
     const applyLine=(app.split('function applyAccount')[1]||'').split('\n').find(l=>/accountState=u\?/.test(l))||'';
     assert(!/KingdomPremium\.onAuth/.test(applyLine),'applyAccount must not overwrite KingdomPremium.onAuth');
-    assert(/if\(!u\)\{applyAccount\(null\)/.test(app),'a sign-out (onAuth null) must clear the account and restore the gate');
+    assert(/if\(!u\)\{applyAccount\(null\)[\s\S]{0,180}showSignInGate\(\)/.test(app),'a sign-out must clear the account and restore the blocking gate');
     assert(/id="profileSignOut"/.test(app),'Profile must render a sign-out button');
     assert(/profileSignOut[\s\S]{0,200}signOut\?\.\(\)/.test(app),'the Profile sign-out button must call KingdomPremium.signOut');
     assert(/shareApp,signOut,supportText/.test(prem),'premium.js must export signOut');

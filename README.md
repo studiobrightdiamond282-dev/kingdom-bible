@@ -4,9 +4,16 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.13
+
+- **Sign-in is required before using the reader.** The app now holds signed-out and unverified sessions on an accessible sign-in/sign-up screen; successful sign-out returns to that screen. New accounts receive the existing 30-day free trial. The audience-only `/present` capture route remains public for projector/browser-source use.
+- **Account APIs work from the static app origin.** Vercel proxies `/api/*` to the Render account service so auth cookies remain same-origin for web and Capacitor clients, without moving device-local reading data to another domain. The ministry hub check remains separate.
+- **Older Android WebViews degrade safely.** App state cloning falls back when `structuredClone` is unavailable, and native splash/status/network plugin startup failures no longer abort the JavaScript bridge.
+- **Grant coverage.** Admin duration tests now exercise 1-, 2-, 6-, and 12-month calendar grants; the existing admin portal also retains day/year and permanent grant options.
+
 ## Private admin portal
 
-The administrator portal is served by the Node account service at `/admin` after an administrator session is established. It is deliberately separate from the static Vercel reader: the Vercel `/admin` page is only a handoff to the account service, and the private portal/API are not deployed in the static build.
+The administrator portal is served by the Node account service at `/admin` after an administrator session is established. It is deliberately separate from the static Vercel reader: the Vercel `/admin` page is only a handoff to the account service, and the portal itself is not bundled in the static build. Vercel proxies `/api/*` requests to the Node service.
 
 The portal provides a summary dashboard; searchable, filterable and paginated account management; complimentary access grants; one-time password recovery codes; account reset/deletion; payment-record and referral-wallet visibility; payout review; notifications; a searchable activity log; and anonymous public-reader analytics. Free grants accept exact whole-number durations in days, calendar months, or calendar years, as well as permanent access. Grants and revocations are audited. Full payout bank details are fetched only when an administrator opens them, and that access is audited. Marking a payout paid is a record-only action after an external transfer—it does not move money. Payment entries and totals describe records stored by the Node service, not a provider settlement/reconciliation report. Do not infer live payment, email, or production configuration from the portal UI.
 
@@ -368,19 +375,17 @@ No copyrighted commercial translations or licensed audio are bundled. The read-a
 
 ## Production architecture notes
 
-This repository is a dependency-free, local-first release. Notes, prayers, highlights, and profile settings remain in `localStorage`; this is explicitly disclosed in the interface. Real cloud authentication, multi-tenant church accounts, payment providers, external generative AI, remote device pairing, and push scheduling require production infrastructure and are not falsely presented as connected.
+The reader is local-first for notes, prayers, highlights, and reading progress; those stay in browser storage. The Node account service already implements email/password and optional Google sign-in, a 30-day trial, referral wallets, Paystack checkout when valid keys are configured, timed/permanent admin grants, and live ministry pairing. Vercel proxies `/api/*` to that service; account sessions use HTTP-only cookies. AI, email delivery, and payment operations remain environment-gated, and must not be described as live unless the matching provider configuration is verified.
 
-For production SaaS deployment, add:
+For a larger production SaaS deployment, remaining work includes:
 
-- PostgreSQL with row-level tenant authorization
-- Server-side email/social authentication and secure HTTP-only sessions
-- Object storage with signed URLs
-- WebSocket/SSE session tokens for multi-device presentation
-- Stripe/Paystack/Flutterwave hosted checkout
-- Licensed translation/audio providers
-- Queue-backed email and Web Push
-- External AI provider behind server-side citation verification, cost controls, and safety policy
-- Automated encrypted backups, monitoring, audit logs, and CI/CD environments
+- A managed database and migrations to replace the current JSON-file account store for multi-instance operation
+- A durable persistent disk or database backups, monitoring, and recovery drills
+- Object storage with signed URLs if profile-photo/account data outgrows the file store
+- A verified transactional-email sender and queue-backed delivery if self-service email recovery is enabled
+- Licensed translation/audio providers if the product expands beyond bundled public-domain content
+- Production-grade tenant isolation if multi-tenant church accounts are introduced
+- External AI provider operation behind server-side citation verification, cost controls, and safety policy
 
 Never place provider secrets in browser code. Use the names in `.env.example` on the server only.
 
@@ -389,7 +394,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.12","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.13","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -399,9 +404,10 @@ read the pairing code out of a discovery probe and hijack the projector.
 
 ## Hub detection (why the website cannot run a service)
 
-The phone remote, the service code, the SSE stream and server-side verse resolution all live
-in `server.js`. The Vercel deployment is a static reader and serves `public/` without the Node API; Render hosts
-the live ministry service and phone-pairing endpoints.
+The phone remote, the service code, the SSE stream and server-side verse resolution live in
+`server.js`. Vercel serves the reader assets statically and proxies `/api/*` to Render for
+account and application APIs; it deliberately does not proxy `/health`, so it is not mistaken
+for the ministry hub. Render remains the live ministry service and phone-pairing host.
 
 `public/hub-probe.js` decides which world the page is in, and the app renders three honest
 states instead of pretending:
@@ -409,14 +415,14 @@ states instead of pretending:
 | State | When | What the presenter sees |
 | --- | --- | --- |
 | `online` | `/health` returns real JSON stamped `app: "KINGDOM BIBLE"` | Service code and code-bearing phone QR/link for the active hub |
-| `static` | Host answers, but has no hub API (Vercel) | Render live-hub link and local setup instructions |
+| `static` | Host has no stamped `/health` hub response (Vercel; app APIs may still be proxied) | Render live-hub link and local setup instructions |
 | `offline` | Nothing answers on a local hub | Online Render and local restart options |
 
 **A status code is never treated as proof.** Vercel answers `GET /health` with **200
-`text/html`** (the SPA rewrite catches every unknown path) and `404` on `/api/*`, so a naive
-`res.ok` check would report a dead hub as live. `hub-probe.js` requires a JSON body carrying
-this application's marker. The phone remote distinguishes JSON hub errors from a static-page
-fallthrough.
+`text/html`** (the SPA rewrite catches the route), even though `/api/*` is proxied for account
+and app features. A naive `res.ok` check would report a dead ministry hub as live.
+`hub-probe.js` requires a JSON body carrying this application's marker. The phone remote
+distinguishes JSON hub errors from a static-page fallthrough.
 
 The card never renders a blank QR canvas, a fake code, or a green **Live** pill without a real
 hub. **Check again** re-probes the local hub; on the static reader, the Render doorway is the
@@ -440,7 +446,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.12 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.13 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

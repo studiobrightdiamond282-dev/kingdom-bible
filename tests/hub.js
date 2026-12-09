@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Hub detection is the guard that stops the app claiming a live service it does not
-   have. These tests pin the exact production responses observed on the static host. */
+   have. Static readers proxy app APIs, but only a stamped /health response proves a hub. */
 const path=require('path');
 global.window={};
 global.TextEncoder=require('util').TextEncoder;
@@ -11,7 +11,7 @@ const ok=(name,cond,extra)=>{if(cond){pass++;console.log('  PASS',name)}else{fai
 
 /* Response doubles mirroring what each host actually returns. */
 const html200={status:200,json:false,body:null};                      // Vercel /health -> SPA shell
-const notFound={status:404,json:false,body:null};                     // Vercel /api/network -> 404
+const notFound={status:404,json:false,body:null};                     // a static host with no health route
 const liveHub={status:200,json:true,body:{ok:true,app:'KINGDOM BIBLE',version:'1.2.3',presentation:'operational'}};
 const fakeOk={status:200,json:true,body:{ok:true,app:'SomethingElse'}};// JSON, but not our hub
 const htmlOnApi={status:200,json:false,body:null};
@@ -29,7 +29,7 @@ const htmlOnApi={status:200,json:false,body:null};
      status check would happily call "online" */
   ok('200 text/html is NOT a hub (Vercel /health)',await H.probe(async()=>res(html200))==='static',
      'a static host answers /health with the app shell');
-  ok('404 is NOT a hub (Vercel /api/network)',await H.probe(async()=>res(notFound))==='static');
+  ok('404 /health is NOT a hub',await H.probe(async()=>res(notFound))==='static');
   ok('an unreachable host is offline',await H.probe(async()=>{throw new Error('refused')})==='offline');
   ok('JSON from another app is NOT a hub',await H.probe(async()=>res(fakeOk))==='static');
   ok('a 500 from the hub is not live',await H.probe(async()=>res({status:500,json:false,body:null}))==='static');
@@ -169,17 +169,17 @@ const htmlOnApi={status:200,json:false,body:null};
         'http://'+nj.addresses[0]+':'+nj.port+'/remote?code='+start.code));
   }
   if(process.env.PRODUCTION_URL){
-    /* This is the exact response that produced the broken card in the report:
-       Vercel answers /health with 200 text/html and /api/network with 404. */
+    /* Vercel remains a static reader for live-ministry detection, while its
+       account/app API routes are proxied to Render for same-origin sessions. */
     const base=process.env.PRODUCTION_URL.replace(/\/$/,'');
     const call=async p=>fetch(base+p,{cache:'no-store'});
     const state=await H.probe(call);
-    ok('the production deployment probes as NOT a hub',state!=='online','got '+state);
-    const net=await call('/api/network');
-    ok('production /api/network is not a live discovery response',net.status===404,'status '+net.status);
+    ok('the static production reader is not mistaken for the live ministry hub',state==='static','got '+state);
+    const premium=await call('/api/premium/config'),config=await premium.json().catch(()=>({}));
+    ok('production account API is proxied to the live service',premium.ok&&config.trialDays===30,JSON.stringify(config));
     const health=await call('/health');
     const ct=health.headers.get('content-type')||'';
-    ok('production /health is HTML, which is why status checks lie',/text\/html/.test(ct),ct);
+    ok('the static reader health route remains distinguishable from the hub',/text\/html/.test(ct),ct);
   }
 
   console.log('\n'+pass+' passed, '+fail+' failed');
