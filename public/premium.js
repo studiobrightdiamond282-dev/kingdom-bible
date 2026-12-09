@@ -4,7 +4,8 @@
 'use strict';
 const root=()=>document.querySelector('#modalRoot');
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-let config=null,user=null,googleReady=null,configPromise=null,apiState='unknown',paymentVerification=null;
+let config=null,user=null,googleReady=null,configPromise=null,apiState='unknown',paymentVerification=null,userRevision=0;
+function setUser(next){user=next||null;userRevision++;return user}
 /* Support contact is served by the server (/api/premium/config) so the number is defined
    in exactly one place. The literal below is only a fallback for the first paint, before
    config has loaded, and must agree with the shared SUPPORT_PHONE in config/site.js. */
@@ -100,7 +101,7 @@ function googleButton(mount) {
                 new URLSearchParams(location.search).get('ref') || ''
             });
 
-            user = data.user;
+            setUser(data.user);
             afterAuth(user);
           } catch (error) {
             if (!errorBox.parentNode) {
@@ -139,8 +140,17 @@ async function apiPost(path,body){const r=await fetch(path,{method:'POST',header
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
 async function load(){
   if(apiState==='static')return undefined;
-  try{const [c,m]=await Promise.all([api('/api/premium/config'),api('/api/auth/me')]);config=c;user=m.user||null;apiState='online';if(user){const q=new URLSearchParams(location.search);if(q.has('reference')||q.has('trxref'))void verifyPendingPayment()}return user}
-  catch{
+  const startedAtRevision=userRevision;
+  try{
+    const [c,m]=await Promise.all([api('/api/premium/config'),api('/api/auth/me')]);
+    config=c;apiState='online';
+    /* A slow session probe can finish after Google sign-in or sign-out. Its stale
+       /me result must never replace the account changed by the newer action. */
+    if(startedAtRevision===userRevision)setUser(m.user||null);
+    if(user){const q=new URLSearchParams(location.search);if(q.has('reference')||q.has('trxref'))void verifyPendingPayment()}
+    return user;
+  }catch{
+    if(startedAtRevision!==userRevision)return user;
     if(g.KingdomHub&&typeof g.KingdomHub.probe==='function'){
       try{const host=await g.KingdomHub.probe();apiState=g.KingdomHub.isLive(host)?'online':host}
       catch{apiState='unavailable'}
@@ -176,7 +186,7 @@ async function verifyPendingPayment(){
     try{
       const d=await api('/api/payments/verify',{method:'POST',body:JSON.stringify({reference})});
       if(d.ok&&d.user){
-        user=d.user;
+        setUser(d.user);
         try{history.replaceState(null,'',location.pathname+location.hash)}catch{}
         if(typeof toast==='function')toast('Subscription activated — thank you!','success');
       }
@@ -197,18 +207,23 @@ function close(){root().innerHTML=''}
    the trial banner explain the plan; "View plans" stays one tap away on Profile.
    onAuth already tears down the welcome gate and repaints identity in app.js. */
 function afterAuth(u){
-  g.onAuth&&g.onAuth(u);
+  /* A missing cached user is not a sign-out. In particular, never let a stale
+     session probe turn the trial button into the app's explicit sign-out path. */
+  if(!u||typeof g.onAuth!=='function')return false;
+  setUser(u);
+  try{g.onAuth(u)}catch(error){console.error('Could not open the app after sign-in',error);return false}
   try{close()}catch{}
   /* If Paystack returned here after the session expired during checkout, finish
      verification immediately after the customer signs back in. */
   const params=new URLSearchParams(location.search);
   if(params.has('reference')||params.has('trxref'))void verifyPendingPayment();
+  return true;
 }
 /* Sign out from anywhere in the shell. Clears the session server-side, drops the
    cached user, and re-runs the same onAuth(null) path the app already handles. */
 async function signOut(){
   try{await api('/api/auth/logout',{method:'POST'})}catch{}
-  user=null;
+  setUser(null);
   try{g.onAuth&&g.onAuth(null)}catch{}
   try{localStorage.removeItem('kb.lastEmail')}catch{}
 }
@@ -254,7 +269,7 @@ function auth(mode){
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
     try{
       const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef,remember})});
-      user=d.user;afterAuth(user);
+      setUser(d.user);afterAuth(user);
     }catch(x){err.textContent=x.message}
   };
 }
@@ -387,6 +402,6 @@ function bindBuy(){
     }
   });
 }
-function withdraw(){shell(`<div class="modal-head"><div><div class="eyebrow">REFERRAL WALLET</div><h2>Request a withdrawal</h2><p>Minimum ₦1,000. An administrator reviews requests and pays within three working days.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="withdrawForm"><div class="field"><label>Amount (₦)</label><input id="withdrawAmount" type="number" min="1000" step="1" required></div><div class="field" style="margin-top:10px"><label>Account name</label><input id="withdrawName" required></div><div class="field" style="margin-top:10px"><label>Bank code</label><input id="withdrawBank" placeholder="e.g. 058" required></div><div class="field" style="margin-top:10px"><label>Account number</label><input id="withdrawAccount" inputmode="numeric" minlength="10" maxlength="10" required></div><div class="premium-form-error" id="withdrawError"></div><div class="modal-actions"><button class="secondary-btn" type="button" data-premium-close>Cancel</button><button class="primary-btn">Submit request</button></div></form>`);root().querySelector('#withdrawForm').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/wallet/withdraw',{method:'POST',body:JSON.stringify({amount:root().querySelector('#withdrawAmount').value,accountName:root().querySelector('#withdrawName').value,bankCode:root().querySelector('#withdrawBank').value,accountNumber:root().querySelector('#withdrawAccount').value})});user=d.user;account()}catch(x){root().querySelector('#withdrawError').textContent=x.message}}}
-g.KingdomPremium={open,openAuth,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});user=d.user;return user},async wallet(){return api('/api/wallet')},async setPassword(email,code,newPassword){return api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword})})}};
+function withdraw(){shell(`<div class="modal-head"><div><div class="eyebrow">REFERRAL WALLET</div><h2>Request a withdrawal</h2><p>Minimum ₦1,000. An administrator reviews requests and pays within three working days.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="withdrawForm"><div class="field"><label>Amount (₦)</label><input id="withdrawAmount" type="number" min="1000" step="1" required></div><div class="field" style="margin-top:10px"><label>Account name</label><input id="withdrawName" required></div><div class="field" style="margin-top:10px"><label>Bank code</label><input id="withdrawBank" placeholder="e.g. 058" required></div><div class="field" style="margin-top:10px"><label>Account number</label><input id="withdrawAccount" inputmode="numeric" minlength="10" maxlength="10" required></div><div class="premium-form-error" id="withdrawError"></div><div class="modal-actions"><button class="secondary-btn" type="button" data-premium-close>Cancel</button><button class="primary-btn">Submit request</button></div></form>`);root().querySelector('#withdrawForm').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/wallet/withdraw',{method:'POST',body:JSON.stringify({amount:root().querySelector('#withdrawAmount').value,accountName:root().querySelector('#withdrawName').value,bankCode:root().querySelector('#withdrawBank').value,accountNumber:root().querySelector('#withdrawAccount').value})});setUser(d.user);account()}catch(x){root().querySelector('#withdrawError').textContent=x.message}}}
+g.KingdomPremium={open,openAuth,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});return setUser(d.user)},async wallet(){return api('/api/wallet')},async setPassword(email,code,newPassword){return api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword})})}};
 })(typeof window!=='undefined'?window:globalThis);
