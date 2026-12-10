@@ -4,7 +4,7 @@
 'use strict';
 const root=()=>document.querySelector('#modalRoot');
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-let config=null,user=null,googleReady=null,configPromise=null,apiState='unknown',paymentVerification=null,userRevision=0;
+let config=null,user=null,googleReady=null,configPromise=null,apiState='unknown',paymentVerification=null,userRevision=0,googleAuthInFlight=false,signOutPromise=null;
 function setUser(next){user=next||null;userRevision++;return user}
 /* Support contact is served by the server (/api/premium/config) so the number is defined
    in exactly one place. The literal below is only a fallback for the first paint, before
@@ -64,6 +64,30 @@ function loadGoogle(){
    instead of the button. Tapping "Continue with Google" when the OAuth consent
    screen is "Internal" opens Google's own error page ("Error 403: org_internal")
    which we cannot intercept, style or explain — the user is simply stranded. */
+function setGoogleAuthPending(host,pending){
+  const form=host.closest?.('form');
+  if(form){
+    if(pending)form.setAttribute('aria-busy','true');
+    else form.removeAttribute('aria-busy');
+    const submit=form.querySelector('button[type="submit"]');
+    if(submit)submit.disabled=pending;
+  }
+  host.style.pointerEvents=pending?'none':'';
+  if(pending){
+    host.setAttribute('aria-busy','true');
+    if(!host.querySelector('.google-signin-status')){
+      const status=document.createElement('p');
+      status.className='gate-note google-signin-status';
+      status.setAttribute('role','status');
+      status.setAttribute('aria-live','polite');
+      status.textContent='Verifying your Google sign-in…';
+      host.append(status);
+    }
+  }else{
+    host.removeAttribute('aria-busy');
+    host.querySelector('.google-signin-status')?.remove();
+  }
+}
 function googleButton(mount) {
   const host =
     mount ||
@@ -86,13 +110,17 @@ function googleButton(mount) {
         client_id: config.googleClientId,
 
         callback: async response => {
-          let errorBox =
-            host.querySelector('.premium-form-error');
-
-          if (!errorBox) {
-            errorBox = document.createElement('div');
-            errorBox.className = 'premium-form-error';
-          }
+          /* A mobile Google popup can return before the server finishes verifying
+             its credential. Keep the form visibly busy and reject a duplicate
+             callback until that request either succeeds or can be retried. */
+          if(googleAuthInFlight)return;
+          googleAuthInFlight=true;
+          let errorBox=host.querySelector('.premium-form-error');
+          if(!errorBox){
+            errorBox=document.createElement('div');
+            errorBox.className='premium-form-error';
+          }else errorBox.textContent='';
+          setGoogleAuthPending(host,true);
 
           try {
             const data = await apiPost('/api/auth/google', {
@@ -102,7 +130,9 @@ function googleButton(mount) {
             });
 
             setUser(data.user);
-            afterAuth(user);
+            if(!afterAuth(user)){
+              throw new Error('Google verified your account, but the app could not finish sign-in. Please try again.');
+            }
           } catch (error) {
             if (!errorBox.parentNode) {
               host.append(errorBox);
@@ -111,6 +141,9 @@ function googleButton(mount) {
             errorBox.textContent =
               error.message ||
               'Google sign-in was unsuccessful.';
+          } finally {
+            setGoogleAuthPending(host,false);
+            googleAuthInFlight=false;
           }
         }
       });
@@ -221,11 +254,15 @@ function afterAuth(u){
 }
 /* Sign out from anywhere in the shell. Clears the session server-side, drops the
    cached user, and re-runs the same onAuth(null) path the app already handles. */
-async function signOut(){
-  try{await api('/api/auth/logout',{method:'POST'})}catch{}
-  setUser(null);
-  try{g.onAuth&&g.onAuth(null)}catch{}
-  try{localStorage.removeItem('kb.lastEmail')}catch{}
+function signOut(){
+  if(signOutPromise)return signOutPromise;
+  signOutPromise=(async()=>{
+    try{await api('/api/auth/logout',{method:'POST'})}catch{}
+    setUser(null);
+    try{g.onAuth&&g.onAuth(null)}catch{}
+    try{localStorage.removeItem('kb.lastEmail')}catch{}
+  })().finally(()=>{signOutPromise=null});
+  return signOutPromise;
 }
 function shell(body,cls='premium-modal'){root().innerHTML=`<div class="modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${body}</div></div>`;root().querySelector('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))close()};root().querySelectorAll('[data-premium-close]').forEach(b=>b.onclick=close)}
 function planCards(){
@@ -253,7 +290,7 @@ function landing(){shell(`<div class="modal-head"><div><div class="eyebrow">KING
 function auth(mode){
   const remembered=mode==='login'?(localStorage.getItem('kb.lastEmail')||''):'';
   const pendingRef=new URLSearchParams(location.search).get('ref')||'';
-  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row"><label class="check"><input type="checkbox" id="authRemember" checked><span>Keep me signed in</span></label><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div><div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row"><label class="check"><input type="checkbox" id="authRemember" checked><span>Keep me signed in</span></label><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div><div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn" type="submit">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
   bindPasswordToggle();
   const back=root().querySelector('#authBack'),fgt=root().querySelector('#forgotLink');
   if(back)back.onclick=landing;
@@ -261,6 +298,7 @@ function auth(mode){
   googleButton();
   root().querySelector('#premiumAuth').onsubmit=async e=>{
     e.preventDefault();
+    if(googleAuthInFlight)return;
     const err=root().querySelector('#authError');err.textContent='';
     const email=root().querySelector('#authEmail').value.trim();
     const remember=root().querySelector('#authRemember')?.checked!==false;
@@ -269,7 +307,8 @@ function auth(mode){
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
     try{
       const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef,remember})});
-      setUser(d.user);afterAuth(user);
+      setUser(d.user);
+      if(!afterAuth(user))throw new Error('Your account was verified, but the app could not finish sign-in. Please try again.');
     }catch(x){err.textContent=x.message}
   };
 }

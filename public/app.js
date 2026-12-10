@@ -7,7 +7,7 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.2.15';
+const APP_VERSION='1.2.16';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
 let state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''};
 /* A fallback is required for older Android System WebView builds that do not
@@ -39,13 +39,36 @@ function applyAccount(u){if(u===undefined)return false;window.__kbAccountRevisio
 /* After a successful sign-in the gate must be torn down explicitly: it hid the
    navigation and set body.gate-open, so simply re-rendering the page left the reader
    staring at the welcome screen with no way to move. */
-function clearSignInGate(){document.body.classList.remove('gate-open');$$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display=''});const gate=$('.signin-gate');if(gate)gate.remove()}
+function clearSignInGate(){document.body.classList.remove('gate-open','auth-checking');$$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display=''});const main=$('#main');main?.removeAttribute('aria-busy');const gate=$('.signin-gate');if(gate)gate.remove()}
 function freeOnly(){return accountState.status==='expired'||accountState.status==='signed_out'}
+/* Returning readers stay on a neutral loading screen while the server confirms
+   their session. This keeps a transient sign-in gate from appearing on every reload
+   without exposing reader routes or content before verification completes. */
+function showAuthChecking(){
+  document.body.classList.remove('gate-open');
+  document.body.classList.add('auth-checking');
+  $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
+  const main=$('#main');
+  if(!main)return;
+  main.setAttribute('aria-busy','true');
+  let loading=main.querySelector('.loading-screen');
+  if(!loading){
+    main.innerHTML='<div class="loading-screen"><img src="/assets/logo.png" alt=""><span></span><p>Checking your account…</p></div>';
+    loading=main.querySelector('.loading-screen');
+  }
+  if(loading){
+    loading.setAttribute('role','status');
+    loading.setAttribute('aria-live','polite');
+    const status=loading.querySelector('p');
+    if(status)status.textContent='Checking your account…';
+  }
+}
 /* Signed-out visitors must not see any reader content or navigate behind a banner.
-   The gate is shown before account verification and remains until the server confirms
-   a session. New accounts receive the existing 30-day trial from the account service. */
+   The gate appears only after the account service confirms there is no session. */
 function showSignInGate(){
   if(accountState.signedIn){clearSignInGate();return}
+  document.body.classList.remove('auth-checking');
+  const main=$('#main');main?.removeAttribute('aria-busy');
   document.body.classList.add('gate-open');
   $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
   route='home';
@@ -127,10 +150,11 @@ async function init(){
   preparePwaInstall();
   renderNav();bindGlobal();
   if(presenting()){if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage('presentation');renderPresentation();return}
-  showSignInGate();
+  showAuthChecking();
   registerPWA();networkStatus();
-  /* Verify before fetching/rendering any reader route. A failed or unreachable
-     account service stays locked; it must never silently become guest access. */
+  /* Verify before fetching/rendering any reader route. Until the result arrives,
+     show only the neutral loading state; a failed or unreachable account service
+     stays locked and never silently becomes guest access. */
   try{await resolveInitialAccount()}catch{}
   /* A second attempt recovers from a transient/cold-start failure without ever
      flashing the reader behind the gate. It is skipped after a successful sign-in
@@ -367,7 +391,7 @@ async function renderHome(){
     <div class="section-head"><div><h2>Today with God</h2><p>Personal activity only — never a measure of spiritual worth.</p></div></div>
     <div class="home-stats"><div class="card stat-card"><span class="stat-icon">♨</span><div><strong>${streak()}</strong><small>day reading streak</small></div></div><div class="card stat-card"><span class="stat-icon">▤</span><div><strong>${state.chaptersRead.length}</strong><small>chapters read</small></div></div><div class="card stat-card"><span class="stat-icon">♡</span><div><strong>${Object.keys(state.bookmarks).length}</strong><small>verses saved</small></div></div><div class="card stat-card"><span class="stat-icon">♧</span><div><strong>${state.prayers.length}</strong><small>prayer entries</small></div></div></div>
     <div class="section-head"><div><h2>Quick actions</h2><p>Scripture-centered tools, one tap away.</p></div></div><div class="quick-grid">${QUICK.map(q=>`<button class="quick-card" data-route="${q[0]}"><span>${q[1]}</span><strong>${q[2]}</strong></button>`).join('')}</div>
-    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.15" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.15" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
+    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.16" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.16" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
     <div class="section-head"><div><h2>Your next step</h2><p>A gentle rhythm for today.</p></div></div><div class="card" style="padding:20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="stat-icon">◇</div><div style="flex:1;min-width:220px"><strong>Memory verse · ${dv.ref}</strong><p style="margin:4px 0;color:var(--muted);font-size:12px">Read it aloud, hide key words, then recall it from memory.</p></div><button class="secondary-btn" id="memoryStart">Begin practice</button></div>
   </div>`;
   const resume=()=>{state.reader={...last};navigate('bible')};$('#resumeTop').onclick=resume;$('#resumeReading').onclick=resume;$('#homeUpgrade').onclick=()=>window.KingdomPremium?.open();const hw=$('#homeWhatsApp');if(hw)hw.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
@@ -999,12 +1023,32 @@ function profileReferralMarkup(acct,refLink){
   if(!acct.referralCode||!refLink)return`<div class="eyebrow" style="margin-top:25px">YOUR REFERRAL LINK</div><p style="color:var(--muted);font-size:13px;margin:6px 0 12px">This account has no personal referral code, so a generic app link cannot track signups. Use a standard member account with a referral code to share a tracked link.</p>`;
   return`<div class="eyebrow" style="margin-top:25px">YOUR REFERRAL LINK</div><p style="color:var(--muted);font-size:13px;margin:6px 0 12px">Share this link. Anyone who opens it and creates an account is credited to you — you earn ₦100 for their signup and 10% of their first subscription payment.</p><div class="referral-link-row"><input id="profileReferral" class="referral-input" readonly value="${esc(refLink)}" aria-label="Your referral link"></div><div class="referral-actions" style="margin-top:10px"><button class="secondary-btn small-btn" id="copyProfileReferral">Copy link</button><button class="primary-btn small-btn" id="shareApp">Share app</button></div><div class="eyebrow" style="margin-top:25px">EARNINGS & WALLET</div><div id="walletPanel"><p style="color:var(--muted);font-size:13px">Loading your referral earnings…</p></div>`;
 }
+function bindProfileSignOutButton(button){
+  if(!button)return;
+  let pending=false;
+  const label=button.textContent;
+  button.onclick=async()=>{
+    if(pending||button.disabled)return;
+    pending=true;
+    button.disabled=true;
+    button.textContent='Signing out…';
+    try{
+      await window.KingdomPremium?.signOut?.();
+      toast('Signed out','success');
+    }finally{
+      pending=false;
+      button.disabled=false;
+      button.textContent=label;
+    }
+  };
+}
 function renderProfile(){setTitle('Profile & Settings');const saved=Object.keys(state.bookmarks);const acct=accountState,refLink=profileReferralLink(acct);$('#main').innerHTML=`<div class="page"><div class="card profile-header"><label class="avatar avatar-upload" title="Upload profile photo">${avatarMarkup()}<input id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp" hidden></label><div style="flex:1"><h1>${esc(displayName())}</h1><p>${acct.signedIn?'Signed in as '+esc(acct.email||''):'Local profile · Personal data stored on this device'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="secondary-btn" id="editProfile">Edit profile</button>${(acct.avatar||state.profile.avatar)?'<button class="secondary-btn" id="removeAvatar">Remove photo</button>':''}</div></div><div class="profile-layout" style="margin-top:18px"><nav class="card settings-nav"><button class="active">Overview</button><button>Appearance</button><button>Reading</button><button>Privacy</button><button>Data</button></nav><section class="card settings-content"><div class="eyebrow">YOUR LIBRARY</div><div class="home-stats" style="margin:15px 0 25px"><div class="stat-card"><div><strong>${state.chaptersRead.length}</strong><small>chapters</small></div></div><div class="stat-card"><div><strong>${saved.length}</strong><small>saved</small></div></div><div class="stat-card"><div><strong>${Object.keys(state.highlights).length}</strong><small>highlights</small></div></div><div class="stat-card"><div><strong>${Object.keys(state.notes).length}</strong><small>notes</small></div></div></div><div class="eyebrow">APPEARANCE</div><div class="setting-row"><div><h3>Theme</h3><p>Choose a comfortable reading environment.</p></div><div class="theme-options">${['light','dark','sepia','amoled','contrast'].map(t=>`<button class="theme-swatch ${state.profile.theme===t?'active':''}" data-theme-pick="${t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></div><div class="setting-row"><div><h3>Preferred translation</h3><p>Only public-domain translations are included.</p></div><select class="reader-select" id="profileTr">${translationOptions(state.profile.translation)}</select></div><div class="setting-row" id="profileInstallRow"><div><h3>Install KINGDOM BIBLE</h3><p>Add it to your home screen for offline access. No separate download is needed.</p></div><button class="secondary-btn" id="profileInstall">How to install</button></div><div class="eyebrow" style="margin-top:25px">MEMBERSHIP & SUPPORT</div><div class="setting-row"><div><h3>Kingdom Bible Pro</h3><p>${acct.role==='admin'?'Administrator access is complimentary. Referral rewards and withdrawals are available to standard member accounts.':'Start your 30-day trial, choose a plan, earn referral rewards, and manage withdrawals.'}</p></div><button class="primary-btn small-btn" id="profileUpgrade">${acct.role==='admin'?'View access':'View plans'}</button></div>${acct.signedIn?`<div class="setting-row"><div><h3>Account</h3><p>Signed in as ${esc(acct.email||'')}. Signing out removes this session from this browser.</p></div><button class="secondary-btn small-btn" id="profileSignOut">Sign out</button></div>`:''}${profileReferralMarkup(acct,refLink)}<div class="setting-row"><div><h3>Questions or enquiries</h3><p>Contact support directly on WhatsApp.</p></div><button class="secondary-btn small-btn" id="profileWhatsApp">WhatsApp</button></div><div class="eyebrow" style="margin-top:25px">HELP & SETUP</div><div class="setting-row"><div><h3>User Manual</h3><p>Learn navigation, reading, search, ministry, Voice Mode, remote control, and presentation setup.</p></div><button class="secondary-btn" id="profileManual">Open manual</button></div><div class="eyebrow" style="margin-top:25px">PRIVACY & DATA</div><div class="setting-row"><div><h3>Local-first privacy</h3><p>Notes, prayers, bookmarks, and history remain in this browser.</p></div><span class="pill"><span class="status-dot"></span> Private</span></div><div class="setting-row"><div><h3>Export personal data</h3><p>Download your profile data as JSON.</p></div><button class="secondary-btn" id="exportData">Export</button></div><div class="setting-row"><div><h3>Cloud account & sync</h3><p>${acct.role==='admin'?'Administrator access is available on this account; referral wallets belong to standard member accounts.':acct.signedIn?'Your account, profile photo and referral wallet follow you when you sign in on another device.':'Sign in to carry your profile photo and referral wallet across devices.'}</p></div><span class="pill"><span class="status-dot${acct.signedIn?'':' off'}"></span> ${acct.signedIn?'Connected':'Not signed in'}</span></div><div class="setting-row"><div><h3>Clear local data</h3><p>Permanently remove personal activity from this browser.</p></div><button class="danger-btn small-btn" id="clearData">Clear</button></div></section></div></div>`;$('#editProfile').onclick=openEditProfile;$$('[data-theme-pick]').forEach(b=>b.onclick=()=>{state.profile.theme=b.dataset.themePick;save();renderProfile()});$('#profileTr').onchange=e=>{state.profile.translation=e.target.value;state.reader.translation=e.target.value;save();toast('Preferred translation updated')};$('#profileInstall').onclick=installApp;updateInstallControls();$('#profileManual').onclick=openManual;$('#profileUpgrade').onclick=()=>window.KingdomPremium?.open();
   /* Sign-out lives on Profile because that is where a signed-in reader looks for
      it. It used to exist only inside the plan modal, which is one extra tap away
      and easy to miss entirely. */
   const so=$('#profileSignOut');
-  if(so)so.onclick=async()=>{so.disabled=true;try{await window.KingdomPremium?.signOut?.();toast('Signed out','success')}finally{so.disabled=false}};const pw2=$('#profileWhatsApp');if(pw2)pw2.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
+  bindProfileSignOutButton(so);
+  const pw2=$('#profileWhatsApp');if(pw2)pw2.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
   const cr=$('#copyProfileReferral');if(cr)cr.onclick=async()=>{const i=$('#profileReferral');i.select();try{await navigator.clipboard.writeText(refLink)}catch{document.execCommand&&document.execCommand('copy')}toast('Referral link copied','success')};
   const sa=$('#shareApp');if(sa)sa.onclick=()=>window.KingdomPremium?.shareApp?.();
   const rm=$('#removeAvatar');if(rm)rm.onclick=async()=>{state.profile.avatar='';save();if(acct.signedIn){try{await window.KingdomPremium.saveProfile(state.profile.name,'');applyAccount(window.KingdomPremium.user)}catch(e){toast(e.message,'error')}}else renderProfile();toast('Profile photo removed','success')};

@@ -258,11 +258,16 @@ body.presentation-body img{-webkit-user-drag:none;user-drag:none;pointer-events:
 .gate-note a{color:var(--gold)}
 body.gate-open .topbar,body.gate-open .sidebar,body.gate-open .mobile-nav,body.gate-open .quick-fab,body.gate-open #trialBanner{display:none!important}
 body.gate-open main{margin-left:0;padding:24px 16px;min-height:100vh}
+body.auth-checking .topbar,body.auth-checking .sidebar,body.auth-checking .mobile-nav,body.auth-checking .quick-fab,body.auth-checking #trialBanner{display:none!important}
+body.auth-checking main{margin-left:0;padding:24px 16px;min-height:100vh}
 .trial-banner{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;padding:11px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--gold),transparent 62%);background:color-mix(in srgb,var(--gold),transparent 90%);color:var(--ink);font-size:12.5px}
 .trial-banner[hidden]{display:none}
 .trial-banner strong{color:var(--gold)}
 /* Google sign-in */
 .google-mount{display:flex;justify-content:center;margin:16px 0 4px;min-height:44px}
+.google-mount[aria-busy="true"]{flex-direction:column;align-items:center;pointer-events:none}
+.google-signin-status{margin:6px 0 0;text-align:center}
+#premiumAuth button[type="submit"]:disabled{opacity:.55;cursor:wait}
 .auth-divider{display:flex;align-items:center;gap:12px;margin:14px 0 4px;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.1em}
 .auth-divider:before,.auth-divider:after{content:"";flex:1;height:1px;background:var(--line)}
 

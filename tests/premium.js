@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.15');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.16');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.15',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.16',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -371,7 +371,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
        inside ONE .then() callback, with renderButton never chained off initialize(). */
     assert(!/\.then\(\s*api\s*=>\s*api\.renderButton/.test(prem),
       'renderButton must never be chained onto the promise returned by initialize() (initialize() returns undefined)');
-    assert(/\.then\(\s*api\s*=>\s*\{[\s\S]{0,400}?api\.initialize\([\s\S]{0,1200}?api\.renderButton\(/.test(prem),
+    assert(/\.then\(\s*api\s*=>\s*\{[\s\S]{0,400}?api\.initialize\([\s\S]{0,1800}?api\.renderButton\(/.test(prem),
       'initialize() and renderButton() must both be called inside the same .then() callback');
     assert(/api\.renderButton\(host/.test(prem),'renderButton must mount onto the host element');
     assert(/if\s*\(\s*!errorBox\.parentNode\s*\)/.test(prem),
@@ -382,7 +382,8 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
     assert(!/KingdomPremium\.onAuth/.test(applyLine),'applyAccount must not overwrite KingdomPremium.onAuth');
     assert(/if\(!u\)\{applyAccount\(null\)[\s\S]{0,180}showSignInGate\(\)/.test(app),'a sign-out must clear the account and restore the blocking gate');
     assert(/id="profileSignOut"/.test(app),'Profile must render a sign-out button');
-    assert(/profileSignOut[\s\S]{0,200}signOut\?\.\(\)/.test(app),'the Profile sign-out button must call KingdomPremium.signOut');
+    assert(/function bindProfileSignOutButton\(button\)[\s\S]{0,500}signOut\?\.\(\)/.test(app),'the Profile sign-out helper must call KingdomPremium.signOut');
+    assert(/if\(pending\|\|button\.disabled\)return/.test(app),'the Profile sign-out handler must ignore duplicate taps while pending');
     assert(/shareApp,signOut,supportText/.test(prem),'premium.js must export signOut');
     assert(/await signOut\(\)/.test(prem),'the in-modal sign out must reuse the shared signOut helper');
     assert(/function saveQuiet\(\)/.test(app),'a DOM-free persist must exist for the voice path');

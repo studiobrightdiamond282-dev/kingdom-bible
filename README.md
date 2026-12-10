@@ -4,6 +4,13 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.16
+
+- **Google sign-in shows its verification state.** After Google's account chooser returns, the form announces that the server is verifying the credential, prevents duplicate callbacks, and restores a clear retry path on failure. A verified account that cannot be handed back to the app is no longer a silent return to the same form.
+- **Startup avoids a false sign-in flash.** Returning users see an accessible account-check screen until the server confirms their session; the sign-in gate appears only after the server confirms the session is signed out. Reader routes remain blocked throughout verification.
+- **Sign-out is single-flight.** Repeated Profile taps share one server logout, show a visible pending state, and produce only one completion toast.
+- **PWA cache invalidation follows the release.** The app, server, static assets, service-worker cache, and contract tests use the same version so installed clients can receive the auth fix.
+
 ## New in v1.2.15
 
 - **Seven 66-book public-domain / CC0 English editions.** The reader, compare view, search, ministry remote, and Voice Mode include KJV, ASV, WEB, Berean Standard Bible (BSB), Darby (DBY), Young's Literal Translation (YLT), and Geneva (GNV). Geneva keeps its original 1599 spelling and native verse counts, which differ from KJV numbering in some passages. Source-side missing verse entries are audited and visibly marked rather than filled from another edition; see `data/raw/translations/SOURCES.md` and `tests/translations.js`.
@@ -411,7 +418,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.15","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.16","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -463,7 +470,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.15 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.16 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
