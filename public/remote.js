@@ -3,9 +3,9 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const KEY='kingdomRemoteCode';
-const TR={kjv:'King James Version',asv:'American Standard Version',web:'World English Bible'};
+const TR={kjv:'King James Version',asv:'American Standard Version',web:'World English Bible',bsb:'Berean Standard Bible',dby:'Darby Bible',ylt:"Young's Literal Translation",gnv:'Geneva Bible'};
 /* short badges for the live-now strip: 'King James Version' must never render as "VERSION" */
-const TRS={kjv:'KJV',asv:'ASV',web:'WEB'};
+const TRS={kjv:'KJV',asv:'ASV',web:'WEB',bsb:'BSB',dby:'DBY',ylt:'YLT',gnv:'GNV'};
 const trLabel=t=>TRS[t]||String(t||'').toUpperCase()||'—';
 /* Static deployments (e.g. Vercel) have no /api. Start pessimistic and let a real
    response prove otherwise, so a dead hub is never shown as a live connection. */
@@ -79,10 +79,14 @@ function openStream(){
 }
 
 async function act(action){
-  if(busy)return;busy=true;
-  try{ await api('/api/remote/action',{method:'POST',body:JSON.stringify({code,action})}); }
-  catch(e){ toast(hubOffline(e.message||'Failed'),'err'); }
-  finally{ setTimeout(()=>busy=false,120); }
+  if(busy)return{ok:false,error:'Another remote action is still being sent'};busy=true;
+  try{
+    const result=await api('/api/remote/action',{method:'POST',body:JSON.stringify({code,action})});
+    if(result.ok!==true)throw new Error(result.error||'The ministry hub did not confirm the action');
+    return{ok:true,result};
+  }catch(e){
+    const error=e.message||'Failed';toast(hubOffline(error),'err');return{ok:false,error};
+  }finally{ setTimeout(()=>busy=false,120); }
 }
 
 /* live "on screen now" mirror */
@@ -104,15 +108,20 @@ async function send(){
   if(!raw){msg.textContent='Type a reference such as John 3:16';return}
   msg.textContent='Looking up…';
   let v;
-  try{ v=await api('/api/verse?ref='+encodeURIComponent(raw)+'&tr='+tr); }
-  catch(e){ msg.textContent=hubOnline?(e.message||'Reference not found. Try "John 3:16".'):hubOffline(e.message); return }
-  msg.textContent='';
-  await act({type:'presentation',payload:{
+  try{
+    v=await api('/api/verse?ref='+encodeURIComponent(raw)+'&tr='+tr);
+    if(v.translation!==tr)throw new Error(`The hub returned ${trLabel(v.translation)} instead of ${trLabel(tr)}. No verse was sent.`);
+  }catch(e){
+    msg.textContent=hubOnline?(e.message==='Reference not found'?`${trLabel(tr)} has no text for that numbered reference, or the passage contains a source omission.`:(e.message||'Reference not found. Try "John 3:16".')):hubOffline(e.message);
+    return;
+  }
+  const result=await act({type:'presentation',payload:{
     ref:v.ref,label:v.label,text:v.text,verses:v.verses,
     book:v.book,chapter:v.chapter,verse:v.verse,verseEnd:v.verseEnd,
     translation:tr,theme:currentTheme(),blank:false
   }});
-  toast('Sent to screen','ok');
+  if(!result.ok){msg.textContent=result.error||'The selected edition could not be confirmed. No verse was sent.';return}
+  msg.textContent='Sent to screen';toast('Sent to screen','ok');
   $('#refInput').value='';$('#suggest').innerHTML='';
 }
 
@@ -157,7 +166,7 @@ document.addEventListener('click',e=>{
     return act({type:'presentation',payload:{
       ref:live.ref||'',label:live.label||'',text:live.text||'',verses:live.verses||[],
       book:live.book,chapter:live.chapter,verse:live.verse,verseEnd:live.verseEnd,
-      church:live.church||'',translation:tr,theme:th.dataset.theme,blank:!!live.blank
+      church:live.church||'',translation:live.translation||tr,theme:th.dataset.theme,blank:!!live.blank
     }});
   }
   const trb=e.target.closest('#trSeg [data-tr]');

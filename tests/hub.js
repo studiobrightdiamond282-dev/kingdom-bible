@@ -142,8 +142,10 @@ const htmlOnApi={status:200,json:false,body:null};
       &&/Render ministry hub in a new tab/.test(app));
     ok('the live button is wired in the same row position (bindConnectCard)',
       /#openLiveHub/.test(app)&&/goLive\.onclick=openLiveHub/.test(app));
-    ok('ministry never blanks on a failed verse fetch (white-screen guard)',
-      /ministry verse failed, using fallback/.test(app)&&/DEVOTIONAL\.verse,ref:DEVOTIONAL\.scripture/.test(app));
+    ok('ministry remains usable on a failed verse fetch and visibly avoids an unlabeled substitute',
+      /ministry verse failed/.test(app)&&/No other translation was substituted/.test(app)&&/No Scripture text is loaded/.test(app));
+    ok('saved ministry text is verified against its claimed edition and reference',
+      /getPassage\(cur\.ref,currentTranslation\)/.test(app)&&/text did not match its reference/.test(app));
     ok('the doorway resolves server config first, then probe, then fallback',
       /KingdomPremium\?\.config\?/.test(app)&&/LIVE_HUB_URL/.test(app));
     ok('the doorway has premium gold styling',/\.live-hub-card/.test(css));

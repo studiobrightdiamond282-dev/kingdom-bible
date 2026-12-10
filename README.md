@@ -4,6 +4,13 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.15
+
+- **Seven 66-book public-domain / CC0 English editions.** The reader, compare view, search, ministry remote, and Voice Mode include KJV, ASV, WEB, Berean Standard Bible (BSB), Darby (DBY), Young's Literal Translation (YLT), and Geneva (GNV). Geneva keeps its original 1599 spelling and native verse counts, which differ from KJV numbering in some passages. Source-side missing verse entries are audited and visibly marked rather than filled from another edition; see `data/raw/translations/SOURCES.md` and `tests/translations.js`.
+- **Translation mismatches fail visibly.** Reader and search assets are checked for HTTP success, book identity, version identity, and chapter structure; missing or malformed translation data cannot silently masquerade as another Bible. The server also rejects unsupported explicit version IDs rather than defaulting them to KJV.
+- **Voice aliases stay honest.** Requests for NKJV, NIV, ESV, and AMP are no longer mapped to KJV or WEB. They are not bundled because they are copyrighted; an authorized provider/license is needed before adding them.
+- **Regression coverage.** Tests validate all 462 per-book translation files, the search corpora, reader loading, spoken version switching, and API passage resolution.
+
 ## New in v1.2.14
 
 - **Sign-in handoff is race-safe.** A delayed page-load or background `/api/auth/me` response can no longer overwrite a newer Google/email sign-in and put the blocking gate back. The Continue button also refuses to treat a missing cached user as an explicit sign-out.
@@ -173,7 +180,7 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
 
 ## Included in v1.1
 
-- Complete 66-book Bible reader with KJV, ASV, and WEB public-domain translations
+- 66-book Bible reader with KJV, ASV, WEB, BSB, DBY, YLT, and GNV public-domain / CC0 translations; source-side missing verses are explicitly marked in the reader
 - 1,189 chapters and 31,102 KJV verses
 - Full-Bible worker-based text search and reference navigation
 - 263,000+ TSK cross-reference links across 29,000+ verses
@@ -373,11 +380,15 @@ keystores (Play signs releases with the upload key). Commit the result.
 
 - **KJV**: Public domain in the United States. Rights vary by jurisdiction (notably the Crown’s prerogative in the UK); production operators must confirm local requirements.
 - **ASV (1901)**: Public domain.
-- **World English Bible**: Public domain.
+- **World English Bible**: Public domain / CC0.
+- **Berean Standard Bible (BSB)**: CC0 / public-domain dedication; source and rights-holder notices are recorded in `data/raw/translations/SOURCES.md`.
+- **Darby Bible (1889)** and **Young's Literal Translation (1898)**: Public domain.
+- **Geneva Bible (1599)**: Public domain.
+- Pinned text-source snapshots, upstream file hashes, and edition-specific notices are documented in `data/raw/translations/SOURCES.md`.
 - **Cross references**: CrossReferences.org / Treasury of Scripture Knowledge dataset, CC BY 4.0. Attribution must be retained in production.
 - The supplied KINGDOM BIBLE logo is used as the product artwork.
 
-No copyrighted commercial translations or licensed audio are bundled. The read-aloud control uses the browser/operating system speech service and is labeled as device read-aloud.
+NKJV, NIV, ESV, and AMP are copyrighted and are not bundled; adding their text requires a license or authorized provider. “MSB” has not been added because the abbreviation needs confirmation; if you mean Majority Standard Bible, its published scope is New Testament only and it needs a partial-coverage UI rather than being presented as a complete Bible. The read-aloud control uses the browser/operating system speech service and is labeled as device read-aloud.
 
 ## Production architecture notes
 
@@ -400,7 +411,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.14","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.15","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -452,7 +463,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.14 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.15 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

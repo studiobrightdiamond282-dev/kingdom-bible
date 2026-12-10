@@ -214,17 +214,41 @@ function refine(bi,chapter,verse,verseEnd,books){
 }
 
 /* ---- spoken translation switching -----------------------------------------
-   Voice aliases ("king james" -> kjv) so "read it in the world english bible"
-   can switch the presented translation. Keys must match the app TR table;
-   unknown names return null and never change behaviour. */
-const VERSION_ALIASES={'king james':'kjv',kjv:'kjv','new king james':'kjv',
-  asv:'asv','american standard':'asv','web':'web','world english':'web',
-  'world english bible':'web','amplified':'web','niv':'kjv','esv':'kjv'};
+   Voice aliases may select only text the app actually ships. In particular,
+   NKJV/NIV/ESV/AMP are not KJV or WEB aliases; treating them as such showed a
+   different Bible while claiming to honour the requested edition. */
+const VERSION_ALIASES={
+  'king james version':'kjv','king james':'kjv',kjv:'kjv',
+  'american standard version':'asv','american standard':'asv',asv:'asv',
+  'world english bible':'web','world english':'web',web:'web',
+  'berean standard bible':'bsb','berean standard':'bsb',bsb:'bsb',
+  'darby bible':'dby','darby translation':'dby',darby:'dby',dby:'dby',
+  "young s literal translation":'ylt',"young s literal":'ylt',ylt:'ylt',
+  'geneva bible':'gnv',geneva:'gnv',gnv:'gnv'
+};
+const UNAVAILABLE_VERSION_NAMES=['new king james version','new king james','new kjv','nkjv',
+  'new international version','niv','english standard version','esv',
+  'amplified bible','amplified version','amplified','amp'];
+const UNAVAILABLE_VERSION_LABELS={
+  'new king james version':'NKJV','new king james':'NKJV','new kjv':'NKJV',nkjv:'NKJV',
+  'new international version':'NIV',niv:'NIV',
+  'english standard version':'ESV',esv:'ESV',
+  'amplified bible':'AMP','amplified version':'AMP',amplified:'AMP',amp:'AMP'
+};
+function detectUnavailableVersion(text){
+  const s=' '+String(text||'').toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\s+/g,' ').trim()+' ';
+  for(const name of UNAVAILABLE_VERSION_NAMES)if(s.indexOf(' '+name+' ')>=0)return UNAVAILABLE_VERSION_LABELS[name];
+  return null;
+}
 function detectVersion(text,known){
   const s=' '+String(text||'').toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\s+/g,' ').trim()+' ';
+  const hasName=name=>s.indexOf(' '+name+' ')>=0;
+  /* Refuse an explicit unavailable-version request before checking shorter
+     aliases ("New King James" contains the words "King James"). */
+  if(detectUnavailableVersion(text))return null;
   const keys=Object.keys(VERSION_ALIASES).sort((a,b)=>b.length-a.length);
   for(const k of keys){
-    if(s.indexOf(' '+k+' ')>=0||s.indexOf(' '+k+' bible ')>=0||s.indexOf('in '+k+' ')>=0||s.indexOf('in the '+k+' ')>=0){
+    if(hasName(k)){
       const tr=VERSION_ALIASES[k];
       if(!known||known.indexOf(tr)>=0)return tr;
     }
@@ -399,5 +423,5 @@ function format(p,books){
   return base+':'+p.verse+(p.verseEnd?'-'+p.verseEnd:'');
 }
 
-return{normalize,parse,scan,command,matchBook,format,wordsToDigits,compact,detectVersion,VERSION_ALIASES,VERSION:'1.2.1'};
+return{normalize,parse,scan,command,matchBook,format,wordsToDigits,compact,detectVersion,detectUnavailableVersion,VERSION_ALIASES,VERSION:'1.2.1'};
 });

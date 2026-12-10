@@ -2,11 +2,13 @@
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const root=path.join(__dirname,'..'),pub=path.join(root,'public');
 const sumVerses=books=>books.reduce((n,b)=>n+b.reduce((m,c)=>m+c.length,0),0);
-const must=['index.html','styles.css','app.js','sw.js','manifest.json','offline.html','assets/logo.png','data/books.json','data/bible_kjv.json','data/bible_asv.json','data/bible_web.json'];
+const translations=['kjv','asv','web','bsb','dby','ylt','gnv'];
+const must=['index.html','styles.css','app.js','sw.js','manifest.json','offline.html','assets/logo.png','data/books.json',...translations.map(tr=>`data/bible_${tr}.json`)];
 for(const f of must)assert(fs.existsSync(path.join(pub,f)),`Missing ${f}`);
 const books=JSON.parse(fs.readFileSync(path.join(pub,'data/books.json'))).books;
 assert.equal(books.length,66);assert.equal(books.reduce((n,b)=>n+b.chapters,0),1189);
-for(const tr of ['kjv','asv','web']){const d=JSON.parse(fs.readFileSync(path.join(pub,`data/bible_${tr}.json`)));assert.equal(d.books.length,66);assert.equal(d.books.length,books.length);assert(d.books[42][2][15].length>20,`${tr} John 3:16 missing`);assert(sumVerses(d.books)>=31102,`${tr} canonical verse slots incomplete`)}
+const expectedVerseSlots={kjv:31102,asv:31102,web:31103,bsb:31102,dby:31102,ylt:31102,gnv:31090};
+for(const tr of translations){const d=JSON.parse(fs.readFileSync(path.join(pub,`data/bible_${tr}.json`)));assert.equal(d.books.length,66);assert.equal(d.books.length,books.length);assert(d.books[42][2][15].length>20,`${tr} John 3:16 missing`);assert.equal(sumVerses(d.books),expectedVerseSlots[tr],`${tr} verse numbering/coverage changed unexpectedly`)}
 const kjv=JSON.parse(fs.readFileSync(path.join(pub,'data/bible_kjv.json')));assert.equal(kjv.books.flat(2).length,31102);assert(kjv.books[0][0][0].startsWith('In the beginning'));
 const x=JSON.parse(fs.readFileSync(path.join(pub,'data/xrefs/22.json')));assert(x['Isaiah 53:5']?.some(r=>r.startsWith('1 Peter')));
 const html=fs.readFileSync(path.join(pub,'index.html'),'utf8'),app=fs.readFileSync(path.join(pub,'app.js'),'utf8');assert(html.includes('KINGDOM BIBLE'));assert(app.includes('renderBible'));assert(app.includes('renderMinistry'));
@@ -157,7 +159,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.14','package.json version');
+assert.equal(pkg.version,'1.2.15','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
@@ -225,6 +227,7 @@ assert(homeBlock.includes('getVerse(dr)'),'the verse of the day must be resolved
    devotional fallback. Regression pin for the 2026-10-09 outage. */
 assert(/try\{dv=await getVerse\(dr\)\}catch/.test(homeBlock.replace(/\s+/g,''))||homeBlock.includes("verse of the day failed"),'home must survive a failed verse-of-the-day fetch');
 assert(homeBlock.includes('DEVOTIONAL.verse'),'home fallback verse must come from the bundled devotional');
+assert(homeBlock.includes('DEVOTIONAL EXCERPT · NOT A TRANSLATION LOOKUP'),'offline devotional fallback must not be mislabeled as the selected Bible translation');
 assert(homeBlock.includes('displayName()'),'home must greet the signed-in reader by name');
 assert(/Thy word is a lamp/.test(homeBlock)===false,'home must not hardcode Bible text');
 assert(/book-mark/.test(homeBlock),'the continue-reading card must show the book initial');
@@ -232,7 +235,7 @@ assert(app.includes("const NAV=[['home'"),'Home must remain the first navigation
 assert(app.includes("navigate('home')")||app.includes("'home'"),'sign-in must still land on Home');
 
 console.log('✓ 66 canonical books');console.log('✓ 1,189 chapters');console.log('✓ 31,102 KJV verses');
-console.log('✓ KJV, ASV and WEB data available');console.log('✓ Cross references validated');
+console.log('✓ KJV, ASV, WEB, BSB, DBY, YLT and GNV data available');console.log('✓ Cross references validated');
 console.log('✓ PWA shell, manifest and asset links present');
 console.log('✓ Ministry remote (QR, pairing, LAN) wired');
 console.log('✓ Shared reference engine + Voice Preacher Mode wired');

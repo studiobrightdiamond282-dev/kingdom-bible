@@ -137,8 +137,33 @@ async function main(){
   assert(split&&split.chapter===1&&split.verse===3,'split mode reads Genesis 13 as 1:3');
   assert.equal(R2.parse('Psalm 23',books,{numberStyle:'split'}).verse,null,'Psalms never split');
   assert.equal(R2.parse('Genesis chapter 13',books,{numberStyle:'split'}).verse,null,'explicit chapter never splits');
-  assert.equal(R2.detectVersion('read it in the world english bible',['kjv','asv','web']),'web','spoken version detected');
-  assert.equal(R2.detectVersion('our text for tonight',['kjv','asv','web']),null,'no version invented from plain speech');
+  const translations=['kjv','asv','web','bsb','dby','ylt','gnv'];
+  assert.equal(R2.detectVersion('read it in the world english bible',translations),'web','spoken version detected');
+  assert.equal(R2.detectVersion('read it in the Berean Standard Bible',translations),'bsb','new public-domain version detected');
+  assert.equal(R2.detectVersion("read it in Young's Literal Translation",translations),'ylt','punctuated translation name detected');
+  assert.equal(R2.detectVersion('our text for tonight',translations),null,'no version invented from plain speech');
+  const unavailableLabels={NKJV:'NKJV','New King James Version':'NKJV',NIV:'NIV','New International Version':'NIV',ESV:'ESV','English Standard Version':'ESV',AMP:'AMP','Amplified Bible':'AMP'};
+  for(const requested of Object.keys(unavailableLabels)){
+    assert.equal(R2.detectVersion('read it in the '+requested,translations),null,requested+' must not silently map to a different translation');
+    assert.equal(R2.detectUnavailableVersion('read it in the '+requested),unavailableLabels[requested],requested+' is identified as unavailable');
+  }
+  const spokenEditions=[
+    ['kjv','King James Version'],['asv','American Standard Version'],['web','World English Bible'],
+    ['bsb','Berean Standard Bible'],['dby','Darby Bible'],['ylt',"Young's Literal Translation"],['gnv','Geneva Bible']
+  ];
+  const spokenSelections=[];
+  Voice.bind(Object.assign({},hooks,{present:(hit,tr)=>{spokenSelections.push(tr);return Promise.resolve({ref:REF.format(hit,books)})}}));
+  for(const [id,name] of spokenEditions){
+    Voice.stop(true);Voice.settings.tr='';Voice.start();frame(`John 3:16 in the ${name} for the next point`);
+    assert.strictEqual(spokenSelections.at(-1),id,`Voice Mode resolves a spoken ${id.toUpperCase()} request to the matching edition`);
+  }
+  Voice.stop(true);
+  const voiceWarnings=[];Voice.bind(Object.assign({},hooks,{notify:(message,type)=>voiceWarnings.push({message,type})}));calls=[];Voice.start();
+  frame('Read John 3:16 in the NIV');
+  assert.equal(calls.length,0,'an explicit request for an unavailable version blocks the otherwise valid reference');
+  assert(elements.get('#voiceLog').innerHTML.includes('NIV is not bundled'),'Voice Mode visibly explains the unavailable edition');
+  assert(voiceWarnings.some(x=>x.message.includes('no verse was sent')&&x.type==='error'),'Voice Mode reports that it sent no substituted verse');
+  Voice.stop(true);
   Voice.bind(hooks);calls=[];Voice.start();
   recogniser.onresult({resultIndex:0,results:[Object.assign({isFinal:false},{length:2,'0':{transcript:'the lion 3 16 for the next point'},'1':{transcript:'John 3:16 for the next point'}})]});
   assert.equal(calls.length,1,'an alternative that resolves wins over a miss');
