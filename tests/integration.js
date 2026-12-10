@@ -47,6 +47,25 @@ const QR=global.window.QR;
   // phone looks up a verse and pushes it
   const v=await j('/api/verse?ref='+encodeURIComponent('John 3:16'));
   ok('phone can resolve a verse server-side',v.status===200&&/^For God so loved/.test(v.body.text||''),v.body.text);
+  for(const tr of ['asv','web','bsb','dby','ylt','gnv']){
+    const translated=await j('/api/verse?ref='+encodeURIComponent('John 3:16')+'&tr='+tr);
+    ok(`${tr.toUpperCase()} verse lookup returns its selected text`,translated.status===200&&translated.body.translation===tr&&translated.body.text!==v.body.text,translated.body.text);
+    const pushedEdition=await post('/api/remote/action',{code,action:{type:'presentation',payload:translated.body}});
+    const liveEdition=(await j('/api/state')).body.presentation;
+    ok(`${tr.toUpperCase()} phone-remote payload stays on its selected edition`,pushedEdition.status===200&&liveEdition.translation===tr&&liveEdition.text===translated.body.text);
+  }
+  const asvVerse=await j('/api/verse?ref='+encodeURIComponent('John 3:16')+'&tr=asv');
+  const mismatchedText=await post('/api/remote/action',{code,action:{type:'presentation',payload:{...asvVerse.body,text:v.body.text}}});
+  const afterMismatch=(await j('/api/state')).body.presentation;
+  ok('live hub rejects KJV text mislabeled as ASV',mismatchedText.status===400&&mismatchedText.body.error==='Presentation text does not match the selected Bible translation'&&afterMismatch.translation==='gnv');
+  const nativeVerse=await j('/api/verse?ref='+encodeURIComponent('2 Samuel 1:27')+'&tr=gnv');
+  ok('Geneva keeps native verse numbering and does not borrow an absent reference from KJV',nativeVerse.status===404&&nativeVerse.body.error==='Reference not found');
+  const omittedAsv=await j('/api/verse?ref='+encodeURIComponent('John 5:3-5')+'&tr=asv');
+  ok('API refuses a range spanning an ASV source omission instead of silently dropping the verse',omittedAsv.status===404&&omittedAsv.body.error==='Reference not found');
+  const unsupported=await j('/api/verse?ref=John+3%3A16&tr=niv');
+  ok('unsupported version IDs are rejected, not silently served as KJV',unsupported.status===400&&unsupported.body.error==='Unsupported Bible translation');
+  const badTranslation=await post('/api/remote/action',{code,action:{type:'presentation',payload:{ref:'John 3:16',text:v.body.text,translation:'niv'}}});
+  ok('live presentation refuses an unsupported translation label',badTranslation.status===400&&badTranslation.body.error==='Unsupported Bible translation');
   const push=await post('/api/remote/action',{code,action:{type:'presentation',payload:{
     ref:v.body.ref,label:v.body.label,text:v.body.text,verses:v.body.verses,
     book:v.body.book,chapter:v.body.chapter,verse:v.body.verse,verseEnd:v.body.verseEnd,
@@ -64,8 +83,8 @@ const QR=global.window.QR;
   };
   const liveHooks={
     books,
-    present:async hit=>{
-      const resolved=await j('/api/verse?ref='+encodeURIComponent(KingdomRef.format(hit,books)));
+    present:async(hit,translation)=>{
+      const resolved=await j('/api/verse?ref='+encodeURIComponent(KingdomRef.format(hit,books))+'&tr='+encodeURIComponent(translation||'kjv'));
       if(resolved.status!==200)return{ok:false,error:'Reference not found'};
       const pushed=await post('/api/remote/action',{code,action:{type:'presentation',payload:resolved.body}});
       return pushed.body.ok?resolved.body:{ok:false,error:pushed.body.error||'Could not present reference'};
@@ -74,7 +93,7 @@ const QR=global.window.QR;
       const state=(await j('/api/state')).body.presentation;
       if(!state||state.book==null)return{ok:false,error:'Send a verse first'};
       const p={book:bookHint==null?state.book:bookHint,chapter:bookHint==null?state.chapter:1,verse,verseEnd};
-      const resolved=await j('/api/verse?ref='+encodeURIComponent(KingdomRef.format(p,books)));
+      const resolved=await j('/api/verse?ref='+encodeURIComponent(KingdomRef.format(p,books))+'&tr='+encodeURIComponent(translation||state.translation||'kjv'));
       if(resolved.status!==200)return{ok:false,error:'Verse not found'};
       const pushed=await post('/api/remote/action',{code,action:{type:'presentation',payload:resolved.body}});
       return pushed.body.ok?resolved.body:{ok:false,error:pushed.body.error||'Could not present verse'};
@@ -110,6 +129,13 @@ const QR=global.window.QR;
   await liveVoice.speak('next verse');
   voiceState=await waitForPresentation(p=>p.ref==='John 3:19');
   ok('spoken next continues after the live range',voiceState&&voiceState.ref==='John 3:19',voiceState&&voiceState.ref);
+  await liveVoice.speak("John 3:17 in Young's Literal Translation");
+  voiceState=await waitForPresentation(p=>p.ref==='John 3:17'&&p.translation==='ylt');
+  ok('spoken YLT selection reaches the live hub with its own edition text',voiceState&&voiceState.translation==='ylt'&&voiceState.text!==v.body.text);
+  await liveVoice.speak('2 Samuel 1:27 in the Geneva Bible');
+  await sleep(80);
+  voiceState=(await j('/api/state')).body.presentation;
+  ok('Voice Mode reports an unavailable Geneva-native reference without replacing it from KJV',voiceState&&voiceState.ref==='John 3:17'&&voiceState.translation==='ylt'&&liveVoice.elements['#voiceLog'].innerHTML.includes('Reference not found'));
   await liveVoice.speak('stop listening');
   ok('spoken stop listening stops recognition',!liveVoice.voice.listening()&&liveVoice.recognition.stopped);
 

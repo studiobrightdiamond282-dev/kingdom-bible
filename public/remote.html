@@ -50,10 +50,14 @@
         <button id="sendBtn" class="remote-btn primary square">Send</button>
       </div>
       <div class="rn-suggest" id="suggest"></div>
-      <div class="rn-row seg" id="trSeg">
-        <button data-tr="kjv" class="on">KJV</button>
-        <button data-tr="asv">ASV</button>
-        <button data-tr="web">WEB</button>
+      <div class="rn-row seg" id="trSeg" aria-label="Bible translation">
+        <button data-tr="kjv" class="on" title="King James Version">KJV</button>
+        <button data-tr="asv" title="American Standard Version">ASV</button>
+        <button data-tr="web" title="World English Bible">WEB</button>
+        <button data-tr="bsb" title="Berean Standard Bible">BSB</button>
+        <button data-tr="dby" title="Darby Bible">DBY</button>
+        <button data-tr="ylt" title="Young's Literal Translation">YLT</button>
+        <button data-tr="gnv" title="Geneva Bible">GNV</button>
       </div>
       <p class="remote-msg" id="sendMsg" role="status"></p>
     </div>

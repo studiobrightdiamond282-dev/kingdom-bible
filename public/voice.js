@@ -28,6 +28,7 @@ const LANGS=[['en-US','English (US)'],['en-GB','English (UK)'],['en-NG','English
 let hooks=null,rec=null,wantListen=false,starting=false,restartTimer=null,restartWait=60;
 let meterCtx=null,meterStream=null,meterRAF=0;
 let finalTail='',lastTailScan='',fuseTimer=null,pending={key:'',hit:null},dispatchKeys=new Set(),dispatchAt=new Map(),entries=[],entrySeq=0;
+let lastUnavailableVersion='',lastUnavailableAt=0;
 /* A short edge fuse lets the recogniser append a verse without making the
    preacher wait for a pause. Chapter-only references get a longer hold because
    the next frame often contains the verse. */
@@ -75,9 +76,13 @@ function cardHtml(){
   <div class="voice-settings">
     <div class="field"><label>Translation</label><select id="voiceTr">
       <option value="" ${settings.tr===''?'selected':''}>Reader’s choice</option>
-      <option value="kjv" ${settings.tr==='kjv'?'selected':''}>KJV</option>
-      <option value="asv" ${settings.tr==='asv'?'selected':''}>ASV</option>
-      <option value="web" ${settings.tr==='web'?'selected':''}>WEB</option>
+      <option value="kjv" ${settings.tr==='kjv'?'selected':''}>KJV · King James Version</option>
+      <option value="asv" ${settings.tr==='asv'?'selected':''}>ASV · American Standard Version</option>
+      <option value="web" ${settings.tr==='web'?'selected':''}>WEB · World English Bible</option>
+      <option value="bsb" ${settings.tr==='bsb'?'selected':''}>BSB · Berean Standard Bible</option>
+      <option value="dby" ${settings.tr==='dby'?'selected':''}>DBY · Darby Bible</option>
+      <option value="ylt" ${settings.tr==='ylt'?'selected':''}>YLT · Young's Literal Translation</option>
+      <option value="gnv" ${settings.tr==='gnv'?'selected':''}>GNV · Geneva Bible</option>
     </select></div>
     <div class="field"><label>Accent / language</label><select id="voiceLang">${LANGS.map(l=>`<option value="${l[0]}" ${settings.lang===l[0]?'selected':''}>${l[1]}</option>`).join('')}</select></div>
     <div class="field"><label>Spoken numbers</label><select id="voiceNumStyle">
@@ -394,13 +399,18 @@ function handleSegment(text,isFinal,alts){
     }
     return null;
   };
+  let unavailableVersion=null;
   try{
-    const known=(hooks&&hooks.translations)||['kjv','asv','web'];
-    for(const t of list){
-      const det=g.KingdomRef.detectVersion;
-      const v=(typeof det==='function')?det(t,known):null;
-      if(v&&v!==settings.tr){settings.tr=v;persist();const tr=$('#voiceTr');if(tr)tr.value=v;notify('Voice translation: '+v.toUpperCase());addLog('Voice translation switched to '+v.toUpperCase(),'hit',null,null,'◈')}
-      if(v)break;
+    const unavailable=g.KingdomRef.detectUnavailableVersion;
+    unavailableVersion=typeof unavailable==='function'?unavailable(text):null;
+    if(!unavailableVersion){
+      const known=(hooks&&hooks.translations)||['kjv','asv','web','bsb','dby','ylt','gnv'];
+      for(const t of list){
+        const det=g.KingdomRef.detectVersion;
+        const v=(typeof det==='function')?det(t,known):null;
+        if(v&&v!==settings.tr){settings.tr=v;persist();const tr=$('#voiceTr');if(tr)tr.value=v;notify('Voice translation: '+v.toUpperCase());addLog('Voice translation switched to '+v.toUpperCase(),'hit',null,null,'◈')}
+        if(v)break;
+      }
     }
   }catch(e){}
   /* Commands must win on EVERY frame, not only finals: "next verse" spoken as
@@ -409,6 +419,15 @@ function handleSegment(text,isFinal,alts){
      command frame holds no book name — so checking commands first is safe. */
   const cmdNow=firstCmd(list);
   if(cmdNow)return runCommand(cmdNow);
+  if(unavailableVersion){
+    clearPending();
+    const message=`${unavailableVersion} is not bundled. Choose KJV, ASV, WEB, BSB, DBY, YLT, or GNV; no verse was sent.`;
+    const now=Date.now();
+    if(lastUnavailableVersion!==unavailableVersion||now-lastUnavailableAt>2200){
+      addLog(message,'miss');notify(message,'error');lastUnavailableVersion=unavailableVersion;lastUnavailableAt=now;
+    }
+    return;
+  }
   /* scan() is intentionally called for every interim frame. A complete
      book+chapter+verse followed by more words is safe to dispatch now; waiting
      for isFinal made Voice Mode lag until the preacher paused. */

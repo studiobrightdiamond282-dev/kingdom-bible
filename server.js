@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.14';
+const APP='KINGDOM BIBLE',VERSION='1.2.15';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -28,7 +28,7 @@ function publicOrigin(req){
   return /^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?proto+'://'+host:'';
 }
 const THEMES=['royal','dark','light','transparent','sunset','noir'];
-const TRANSLATIONS=['kjv','asv','web'];
+const TRANSLATIONS=['kjv','asv','web','bsb','dby','ylt','gnv'];
 const MAX_VERSES=40;
 
 function headers(res,type='application/json; charset=utf-8',frameable=false){
@@ -106,7 +106,10 @@ const PHOTO_BODY_LIMIT=768*1024;
 /* ---------- Scripture library: server-side resolver so phones never download 4 MB ---------- */
 let _books=null,_bible={},_refCache=new Map();
 function booksList(){return _books||(_books=JSON.parse(fs.readFileSync(path.join(DATA,'books.json'),'utf8')).books)}
-function bibleData(tr){tr=TRANSLATIONS.includes(tr)?tr:'kjv';return _bible[tr]||(_bible[tr]=JSON.parse(fs.readFileSync(path.join(DATA,'bible_'+tr+'.json'),'utf8')))}
+function bibleData(tr='kjv'){
+  if(!TRANSLATIONS.includes(tr))throw new Error('Unsupported Bible translation: '+String(tr||''));
+  return _bible[tr]||(_bible[tr]=JSON.parse(fs.readFileSync(path.join(DATA,'bible_'+tr+'.json'),'utf8')));
+}
 
 /* One reference grammar for the whole product: the same engine the browser,
    the phone remote and Voice Preacher Mode use (public/bible-ref.js).
@@ -120,15 +123,15 @@ function parseRef(input){
 }
 
 /** Resolve "John 3:16", "John 3:16-18" or "John 3" into display-ready verses. */
-function resolve(input,tr){
-  tr=TRANSLATIONS.includes(tr)?tr:'kjv';
+function resolve(input,tr='kjv'){
+  if(!TRANSLATIONS.includes(tr))return null;
   const p=parseRef(input);if(!p)return null;
   const bk=booksList()[p.book],ch=bibleData(tr).books[p.book][p.chapter-1];
   if(!ch)return null;
   const label=bk.name+' '+p.chapter;let verses;
   if(p.verse==null){verses=ch.slice(0,MAX_VERSES).map((t,i)=>({n:i+1,text:t}))}
   else{const end=Math.min(p.verseEnd||p.verse,ch.length,p.verse+MAX_VERSES-1);verses=[];for(let i=p.verse;i<=end;i++)verses.push({n:i,text:ch[i-1]})}
-  if(!verses.length||!verses[0].text)return null;
+  if(!verses.length||verses.some(verse=>typeof verse.text!=='string'||!verse.text.trim()))return null;
   const ref=verses.length===1&&p.verse!=null?`${label}:${p.verse}`:p.verse==null?label:`${label}:${verses[0].n}-${verses[verses.length-1].n}`;
   return{ref,label,book:p.book,chapter:p.chapter,verse:verses[0].n,verseEnd:verses[verses.length-1].n,verses,text:verses.map(v=>v.text).join(' '),translation:tr};
 }
@@ -186,6 +189,26 @@ function applyAction(a){
   switch(a.type){
     case 'presentation':{
       const p=a.payload||{};
+      const translation=p.translation==null?'kjv':p.translation;
+      if(!TRANSLATIONS.includes(translation))return{ok:false,error:'Unsupported Bible translation'};
+      const ref=String(p.ref||'').trim();
+      const hasText=typeof p.text==='string'&&p.text.trim().length>0;
+      const hasVerses=Array.isArray(p.verses)&&p.verses.length>0;
+      if(!ref&&(hasText||hasVerses))return{ok:false,error:'A Scripture reference is required to verify the selected Bible translation'};
+      if(ref){
+        const expected=resolve(ref,translation);
+        if(!expected)return{ok:false,error:'Reference is not available in the selected Bible translation'};
+        if(typeof p.text!=='string'||p.text!==expected.text)
+          return{ok:false,error:'Presentation text does not match the selected Bible translation'};
+        if(p.verses!=null){
+          if(!Array.isArray(p.verses)||p.verses.length!==expected.verses.length||
+            p.verses.some((verse,index)=>!verse||Number(verse.n)!==expected.verses[index].n||String(verse.text||'')!==expected.verses[index].text))
+            return{ok:false,error:'Presentation verses do not match the selected Bible translation'};
+        }
+        for(const [field,value] of Object.entries({book:expected.book,chapter:expected.chapter,verse:expected.verse,verseEnd:expected.verseEnd}))
+          if(p[field]!=null&&Number(p[field])!==value)return{ok:false,error:'Presentation position does not match its Scripture reference'};
+        if(p.label!=null&&String(p.label)!==expected.label)return{ok:false,error:'Presentation label does not match its Scripture reference'};
+      }
       /* book 0 is Genesis, so only chapter/verse are strictly 1-based */
       const pos=v=>(Number.isFinite(+v)&&+v>=1)?+v:null;
       const book=v=>(Number.isFinite(+v)&&+v>=0&&+v<booksList().length)?+v:null;
@@ -196,7 +219,7 @@ function applyAction(a){
         verses:Array.isArray(p.verses)?p.verses.slice(0,MAX_VERSES).map(v=>({n:v.n,text:String(v.text||'').slice(0,1000)})):[],
         /* position is kept so next/prev can walk the canon */
         book:book(p.book),chapter:pos(p.chapter),verse:pos(p.verse),verseEnd:pos(p.verseEnd),
-        translation:TRANSLATIONS.includes(p.translation)?p.translation:'kjv',
+        translation,
         theme:THEMES.includes(p.theme)?p.theme:'royal',
         church:String(p.church||'').slice(0,80),
         blank:!!p.blank,
@@ -1149,7 +1172,9 @@ const server=http.createServer(async(req,res)=>{
       return json(res,out.ok?200:400,out);
     }
     if(p==='/api/verse'&&req.method==='GET'){
-      const r=resolve(u.searchParams.get('ref'),u.searchParams.get('tr')||'kjv');
+      const requestedTranslation=u.searchParams.get('tr')||'kjv';
+      if(!TRANSLATIONS.includes(requestedTranslation))return json(res,400,{ok:false,error:'Unsupported Bible translation'});
+      const r=resolve(u.searchParams.get('ref'),requestedTranslation);
       if(!r)return json(res,404,{ok:false,error:'Reference not found'});
       return json(res,200,Object.assign({ok:true},r));
     }

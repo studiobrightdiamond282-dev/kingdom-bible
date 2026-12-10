@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "KINGDOM BIBLE Local API",
-    "version": "1.2.14",
+    "version": "1.2.15",
     "description": "Ministry hub for hosted or local Bible presentation: LAN discovery, service-code pairing, server-side Scripture resolution and live streaming. Session codes stay in memory and protected actions require a valid code."
   },
   "paths": {
@@ -54,10 +54,11 @@
         "summary": "Resolve a reference server-side so phones never download the full Bible",
         "parameters": [
           { "name": "ref", "in": "query", "required": true, "schema": { "type": "string" }, "example": "John 3:16-18" },
-          { "name": "tr", "in": "query", "schema": { "type": "string", "enum": ["kjv", "asv", "web"] } }
+          { "name": "tr", "in": "query", "schema": { "type": "string", "enum": ["kjv", "asv", "web", "bsb", "dby", "ylt", "gnv"], "description": "Bible edition identifier. Geneva (1599) preserves its native verse numbering." } }
         ],
         "responses": {
           "200": { "description": "Resolved passage" },
+          "400": { "description": "Unsupported Bible translation ID" },
           "404": { "description": "Reference not found" }
         }
       }
@@ -266,7 +267,7 @@
           "book": { "type": "integer", "minimum": 0, "description": "0 = Genesis; enables next/prev navigation" },
           "chapter": { "type": "integer", "minimum": 1 },
           "verse": { "type": "integer", "minimum": 1 },
-          "translation": { "type": "string", "enum": ["kjv", "asv", "web"] },
+          "translation": { "type": "string", "enum": ["kjv", "asv", "web", "bsb", "dby", "ylt", "gnv"] },
           "theme": { "type": "string", "enum": ["royal", "dark", "light", "sunset", "noir", "transparent"] },
           "church": { "type": "string", "maxLength": 80 },
           "blank": { "type": "boolean" }
