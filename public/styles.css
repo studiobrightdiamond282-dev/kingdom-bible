@@ -260,6 +260,8 @@ body.gate-open .topbar,body.gate-open .sidebar,body.gate-open .mobile-nav,body.g
 body.gate-open main{margin-left:0;padding:24px 16px;min-height:100vh}
 body.auth-checking .topbar,body.auth-checking .sidebar,body.auth-checking .mobile-nav,body.auth-checking .quick-fab,body.auth-checking #trialBanner{display:none!important}
 body.auth-checking main{margin-left:0;padding:24px 16px;min-height:100vh}
+body.auth-unavailable .topbar,body.auth-unavailable .sidebar,body.auth-unavailable .mobile-nav,body.auth-unavailable .quick-fab,body.auth-unavailable #trialBanner{display:none!important}
+body.auth-unavailable main{margin-left:0;padding:24px 16px;min-height:100vh}
 .trial-banner{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;padding:11px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--gold),transparent 62%);background:color-mix(in srgb,var(--gold),transparent 90%);color:var(--ink);font-size:12.5px}
 .trial-banner[hidden]{display:none}
 .trial-banner strong{color:var(--gold)}

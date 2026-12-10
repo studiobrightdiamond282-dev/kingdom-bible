@@ -4,6 +4,16 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.17
+
+- **Successful sign-ins persist across methods.** Registration, password sign-in by default, Google,
+  and administrator sign-in receive a 30-day persistent cookie aligned to the server-session expiry.
+  Password users can opt out; explicit sign-out still clears and revokes the session.
+- **An account-service outage is not treated as a sign-out.** Returning readers stay on a clear
+  connection/retry screen until the server confirms that no session exists.
+- **PWA clients receive the update.** The service-worker cache version is bumped with the app so
+  installed clients reload the fixed sign-in flow and session handling.
+
 ## New in v1.2.16
 
 - **Google sign-in shows its verification state.** After Google's account chooser returns, the form announces that the server is verifying the credential, prevents duplicate callbacks, and restores a clear retry path on failure. A verified account that cannot be handed back to the app is no longer a silent return to the same form.
@@ -126,8 +136,11 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
   Google sign-up. Earnings appear under **Earnings & Wallet** in Profile: withdrawable balance,
   people invited, total earned, and a progress bar to the ₦1,000 minimum. Withdraw unlocks at
   ₦1,000 and is reviewed by an administrator.
-- **Password handling.** The sign-in form has show/hide and "Keep me signed in", which asks the
-  server for a 30-day cookie. The browser stores only the email address — never the password.
+- **Password handling.** The sign-in form has show/hide and "Keep me signed in" enabled by
+  default; successful password sign-ins, registrations, and Google sign-ins persist for up to
+  30 days so readers do not have to sign in again after a browser restart. Turning the checkbox
+  off gives that password sign-in a browser-session cookie. The browser stores only the email
+  address — never the password.
   Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
   is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
 - **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
@@ -418,7 +431,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.16","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.17","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -470,7 +483,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.16 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.17 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "KINGDOM BIBLE Local API",
-    "version": "1.2.16",
+    "version": "1.2.17",
     "description": "Ministry hub for hosted or local Bible presentation: LAN discovery, service-code pairing, server-side Scripture resolution and live streaming. Session codes stay in memory and protected actions require a valid code."
   },
   "paths": {
@@ -101,7 +101,7 @@
     "/api/auth/login": {
       "post": {
         "summary": "Sign in with email and password",
-        "description": "Set `remember: true` to receive a 30-day session cookie instead of one that ends with the browser. Passwords are never stored in the browser.",
+        "description": "Sign-in sessions persist for up to 30 days by default. Set `remember: false` to use a browser-session cookie that ends when the browser closes. Passwords are never stored in the browser.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Credentials" } } }
@@ -208,7 +208,7 @@
         "properties": {
           "email": { "type": "string", "format": "email" },
           "password": { "type": "string", "minLength": 8 },
-          "remember": { "type": "boolean", "default": true, "description": "Request a 30-day session cookie" }
+          "remember": { "type": "boolean", "default": true, "description": "Keep signed in across browser restarts for up to 30 days; false ends the cookie when the browser closes" }
         }
       },
       "PasswordReset": {

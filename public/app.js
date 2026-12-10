@@ -7,7 +7,7 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.2.16';
+const APP_VERSION='1.2.17';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
 let state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''};
 /* A fallback is required for older Android System WebView builds that do not
@@ -39,13 +39,13 @@ function applyAccount(u){if(u===undefined)return false;window.__kbAccountRevisio
 /* After a successful sign-in the gate must be torn down explicitly: it hid the
    navigation and set body.gate-open, so simply re-rendering the page left the reader
    staring at the welcome screen with no way to move. */
-function clearSignInGate(){document.body.classList.remove('gate-open','auth-checking');$$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display=''});const main=$('#main');main?.removeAttribute('aria-busy');const gate=$('.signin-gate');if(gate)gate.remove()}
+function clearSignInGate(){document.body.classList.remove('gate-open','auth-checking','auth-unavailable');$$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display=''});const main=$('#main');main?.removeAttribute('aria-busy');const gate=$('.signin-gate');if(gate)gate.remove()}
 function freeOnly(){return accountState.status==='expired'||accountState.status==='signed_out'}
 /* Returning readers stay on a neutral loading screen while the server confirms
    their session. This keeps a transient sign-in gate from appearing on every reload
    without exposing reader routes or content before verification completes. */
 function showAuthChecking(){
-  document.body.classList.remove('gate-open');
+  document.body.classList.remove('gate-open','auth-unavailable');
   document.body.classList.add('auth-checking');
   $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
   const main=$('#main');
@@ -67,7 +67,7 @@ function showAuthChecking(){
    The gate appears only after the account service confirms there is no session. */
 function showSignInGate(){
   if(accountState.signedIn){clearSignInGate();return}
-  document.body.classList.remove('auth-checking');
+  document.body.classList.remove('auth-checking','auth-unavailable');
   const main=$('#main');main?.removeAttribute('aria-busy');
   document.body.classList.add('gate-open');
   $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
@@ -83,6 +83,26 @@ function showSignInGate(){
     </div>
     <p class="gate-note">New accounts receive a 30-day free trial. Notes and reading progress stay in this browser; they are not synced to your account.</p>
   </section>`;
+}
+/* An unreachable account API is not proof that the reader signed out. Keep private
+   content locked, but don't ask for credentials until /api/auth/me confirms that
+   this browser has no live session. */
+function showAuthUnavailable(){
+  document.body.classList.remove('gate-open','auth-checking');
+  document.body.classList.add('auth-unavailable');
+  $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
+  const main=$('#main');
+  if(!main)return;
+  main.removeAttribute('aria-busy');
+  route='home';
+  main.innerHTML=`<section class="signin-gate auth-unavailable-card" role="status" aria-labelledby="authUnavailableTitle">
+    <div class="eyebrow">ACCOUNT CONNECTION</div>
+    <h1 id="authUnavailableTitle">Your session hasn't been signed out</h1>
+    <p class="lead">We couldn't reach the account service to verify your session. Check your connection and try again; you won't need to sign in again unless the server confirms you're signed out.</p>
+    <div class="gate-actions"><button class="primary-btn" id="retryAuthConnection" type="button">Retry connection</button></div>
+  </section>`;
+  const retry=$('#retryAuthConnection');
+  if(retry)retry.onclick=()=>window.location.reload();
 }
 function paintTrialBanner(){
   const el=$('#trialBanner');if(!el)return;const s=accountState;
@@ -153,15 +173,19 @@ async function init(){
   showAuthChecking();
   registerPWA();networkStatus();
   /* Verify before fetching/rendering any reader route. Until the result arrives,
-     show only the neutral loading state; a failed or unreachable account service
-     stays locked and never silently becomes guest access. */
-  try{await resolveInitialAccount()}catch{}
+     show only the neutral loading state; only a confirmed signed-out response may
+     open the sign-in gate. A network/service failure is not evidence of logout. */
+  let accountVerified=false;
+  try{accountVerified=await resolveInitialAccount()}catch{}
   /* A second attempt recovers from a transient/cold-start failure without ever
-     flashing the reader behind the gate. It is skipped after a successful sign-in
-     and guarded against the same stale-response race as the first request. */
-  if(!accountState.signedIn){try{if(await resolveInitialAccount())paintTrialBanner()}catch{}}
+     flashing the reader behind the gate. It is skipped after a confirmed response
+     or successful sign-in and guarded against stale-response races. */
+  if(!accountVerified&&!accountState.signedIn){try{accountVerified=await resolveInitialAccount()}catch{}}
   const params=new URLSearchParams(location.search),adminIntent=params.get('admin')==='1',authIntent=consumeAuthIntent();
   if(!accountState.signedIn){
+    if(!accountVerified&&accountState.status==='unknown'){
+      showAuthUnavailable();paintTrialBanner();return;
+    }
     showSignInGate();paintTrialBanner();
     if(adminIntent)window.KingdomPremium?.openAuth?.('login');
     else if(authIntent)window.KingdomPremium?.openAuth?.(authIntent);
@@ -391,7 +415,7 @@ async function renderHome(){
     <div class="section-head"><div><h2>Today with God</h2><p>Personal activity only — never a measure of spiritual worth.</p></div></div>
     <div class="home-stats"><div class="card stat-card"><span class="stat-icon">♨</span><div><strong>${streak()}</strong><small>day reading streak</small></div></div><div class="card stat-card"><span class="stat-icon">▤</span><div><strong>${state.chaptersRead.length}</strong><small>chapters read</small></div></div><div class="card stat-card"><span class="stat-icon">♡</span><div><strong>${Object.keys(state.bookmarks).length}</strong><small>verses saved</small></div></div><div class="card stat-card"><span class="stat-icon">♧</span><div><strong>${state.prayers.length}</strong><small>prayer entries</small></div></div></div>
     <div class="section-head"><div><h2>Quick actions</h2><p>Scripture-centered tools, one tap away.</p></div></div><div class="quick-grid">${QUICK.map(q=>`<button class="quick-card" data-route="${q[0]}"><span>${q[1]}</span><strong>${q[2]}</strong></button>`).join('')}</div>
-    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.16" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.16" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
+    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.17" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.17" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
     <div class="section-head"><div><h2>Your next step</h2><p>A gentle rhythm for today.</p></div></div><div class="card" style="padding:20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="stat-icon">◇</div><div style="flex:1;min-width:220px"><strong>Memory verse · ${dv.ref}</strong><p style="margin:4px 0;color:var(--muted);font-size:12px">Read it aloud, hide key words, then recall it from memory.</p></div><button class="secondary-btn" id="memoryStart">Begin practice</button></div>
   </div>`;
   const resume=()=>{state.reader={...last};navigate('bible')};$('#resumeTop').onclick=resume;$('#resumeReading').onclick=resume;$('#homeUpgrade').onclick=()=>window.KingdomPremium?.open();const hw=$('#homeWhatsApp');if(hw)hw.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');

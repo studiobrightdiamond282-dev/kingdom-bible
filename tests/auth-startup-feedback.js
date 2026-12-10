@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-/* Keep a returning reader on a neutral session-check screen until /api/auth/me
-   resolves. A known signed-in reader must never see the sign-in gate flash first. */
+/* Keep a returning reader on a neutral check screen until /api/auth/me resolves.
+   Network failure is not sign-out: only a confirmed null session may show the gate. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -26,12 +26,12 @@ function element(){
   };
 }
 function makeApp(loadSession){
-  const main=element(),body=element(),desktopNav=element(),mobileNav=element(),sideFooter=element();
+  const main=element(),body=element(),desktopNav=element(),mobileNav=element(),sideFooter=element(),retry=element();
   const loading=element(),loadingText=element();
   loading.querySelector=selector=>selector==='p'?loadingText:null;
   main.querySelector=selector=>selector==='.loading-screen'?loading:null;
   main.innerHTML='<div class="loading-screen"><p>Preparing the Word…</p></div>';
-  const nodes={'#main':main,'#desktopNav':desktopNav,'#mobileNav':mobileNav,'.side-footer':sideFooter};
+  const nodes={'#main':main,'#desktopNav':desktopNav,'#mobileNav':mobileNav,'.side-footer':sideFooter,'#retryAuthConnection':retry};
   const document={
     body,documentElement:element(),
     querySelector(selector){return nodes[selector]||null},
@@ -40,7 +40,8 @@ function makeApp(loadSession){
   };
   const context={
     document,window:null,navigator:{onLine:true,userAgent:''},
-    location:{href:'https://kingdom-bible.example/',origin:'https://kingdom-bible.example',pathname:'/',search:'',hash:''},
+    location:{href:'https://kingdom-bible.example/',origin:'https://kingdom-bible.example',pathname:'/',search:'',hash:'',reload(){context.reloadCount++}},
+    reloadCount:0,
     history:{state:null,pushState(){},replaceState(){}},
     localStorage:{getItem(){return null},setItem(){},removeItem(){}},
     fetch:async()=>({json:async()=>({books:[]})}),
@@ -56,7 +57,7 @@ function makeApp(loadSession){
   for(const name of ['updateProfileBits','preparePwaInstall','renderNav','bindGlobal','registerPWA','networkStatus','paintTrialBanner','navigate','presenting']){
     context[name]=name==='presenting'?()=>false:()=>{};
   }
-  return{context,main,body,desktopNav,mobileNav,sideFooter,loading,loadingText};
+  return{context,main,body,desktopNav,mobileNav,sideFooter,loading,loadingText,retry};
 }
 async function run(){
   let resolveSession;
@@ -84,6 +85,16 @@ async function run(){
   assert.equal(signedOut.body.classList.contains('auth-checking'),false,'checking ends when the server confirms a signed-out state');
   assert.equal(signedOut.body.classList.contains('gate-open'),true,'a confirmed signed-out reader still receives the mandatory gate');
   assert.match(signedOut.main.innerHTML,/Sign in to continue/,'the real account gate is shown after verification');
-  console.log('✓ Startup keeps returning readers on a neutral check screen and only gates confirmed signed-out sessions');
+
+  const unavailable=makeApp(async()=>undefined);
+  await unavailable.context.__appInit();
+  assert.equal(unavailable.body.classList.contains('gate-open'),false,'an unavailable auth API must not be mistaken for a sign-out');
+  assert.equal(unavailable.body.classList.contains('auth-unavailable'),true,'a failed verification leaves the reader on an explicit connection state');
+  assert.match(unavailable.main.innerHTML,/Your session hasn.t been signed out/i,'the unavailable screen reassures returning users that no logout was performed');
+  assert.match(unavailable.main.innerHTML,/Retry connection/i,'the unavailable screen offers a retry instead of another sign-in prompt');
+  assert.equal(typeof unavailable.retry.onclick,'function','the retry control is wired');
+  unavailable.retry.onclick();
+  assert.equal(unavailable.context.reloadCount,1,'retry reloads the account check without signing the reader out');
+  console.log('✓ Startup keeps returning readers signed in, distinguishes outages from sign-out, and gates only confirmed signed-out sessions');
 }
 run().catch(error=>{console.error(error.stack||error);process.exitCode=1});

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-/* Prove registration, password login, admin login, and Google login sessions
-   authenticate /api/auth/me after service restarts. Also prove logout revocation
-   and hashed-token-only storage survive the same restart boundary. */
+/* Prove registration, password login, admin login, and Google login receive
+   persistent 30-day cookies and authenticate /api/auth/me after service restarts.
+   Also cover the explicit password-session opt-out, logout revocation, and hashed-token-only storage. */
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const fs=require('node:fs');
@@ -67,12 +67,19 @@ function cookiePair(result,label){
   assert(pair,label+' must set an authentication cookie');
   return pair;
 }
-function assertStoredHashedSession(cookie,label){
+function assertPersistentCookie(result,label){
+  assert.match(result.cookie,/;\s*Expires=[^;]+GMT;/i,label+' must set a persistent Expires date');
+  assert.match(result.cookie,/;\s*Max-Age=2592000(?:;|$)/i,label+' must persist for the 30-day server session lifetime');
+}
+function assertStoredHashedSession(cookie,label,persistent=true){
   const token=decodeURIComponent(cookie.slice('kb_session='.length));
   const expectedHash=crypto.createHash('sha256').update(token).digest('hex');
   const serialized=fs.readFileSync(store,'utf8');
   const saved=JSON.parse(serialized);
-  assert(saved.sessions.some(session=>session.tokenHash===expectedHash),label+' must persist only the session token hash');
+  const stored=saved.sessions.find(session=>session.tokenHash===expectedHash);
+  assert(stored,label+' must persist only the session token hash');
+  assert.equal(stored.persistent,persistent,label+' server-side persistence flag must match its cookie');
+  assert.equal(stored.expiresAt-stored.createdAt,30*86400000,label+' server-side expiry must match the 30-day browser cookie');
   assert(!serialized.includes(token),label+' raw bearer token must never be written to the account store');
 }
 async function assertMe(cookie,expectedEmail,label){
@@ -106,29 +113,42 @@ async function run(){
   })});
   assert.equal(registered.response.status,201,registered.body.error);
   const registrationCookie=cookiePair(registered,'registration');
+  assertPersistentCookie(registered,'registration');
   assertStoredHashedSession(registrationCookie,'registration');
   await assertMe(registrationCookie,'session-persistence@example.invalid','registration session before restart');
   await restart();
   await assertMe(registrationCookie,'session-persistence@example.invalid','registration session after restart');
   const registrationLogout=await request('/api/auth/logout',{method:'POST',headers:{cookie:registrationCookie}});
   assert.equal(registrationLogout.response.status,200);
+  assert.match(registrationLogout.cookie,/Max-Age=0/i,'explicit logout must expire the persistent browser cookie');
   await restart();
   const revokedRegistration=await request('/api/auth/me',{headers:{cookie:registrationCookie}});
   assert.equal(revokedRegistration.body.user,null,'registration logout revocation remains effective after restart');
 
   const passwordLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({
-    email:'session-persistence@example.invalid',password,remember:true
+    email:'session-persistence@example.invalid',password
   })});
   assert.equal(passwordLogin.response.status,200,passwordLogin.body.error);
   const passwordCookie=cookiePair(passwordLogin,'password login');
+  assertPersistentCookie(passwordLogin,'password login');
   assertStoredHashedSession(passwordCookie,'password login');
   await assertMe(passwordCookie,'session-persistence@example.invalid','password session before restart');
   await restart();
   await assertMe(passwordCookie,'session-persistence@example.invalid','password session after restart');
 
+  const sessionOnlyLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({
+    email:'session-persistence@example.invalid',password,remember:false
+  })});
+  assert.equal(sessionOnlyLogin.response.status,200,sessionOnlyLogin.body.error);
+  const sessionOnlyCookie=cookiePair(sessionOnlyLogin,'password login with remember disabled');
+  assert.doesNotMatch(sessionOnlyLogin.cookie,/;\s*(?:Expires|Max-Age)=/i,'explicitly opting out must keep a browser-session cookie');
+  assertStoredHashedSession(sessionOnlyCookie,'password login with remember disabled',false);
+  await assertMe(sessionOnlyCookie,'session-persistence@example.invalid','session-only password session');
+
   const adminLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:adminEmail,password:adminPassword})});
   assert.equal(adminLogin.response.status,200,adminLogin.body.error);
   const adminCookie=cookiePair(adminLogin,'administrator login');
+  assertPersistentCookie(adminLogin,'administrator login');
   assertStoredHashedSession(adminCookie,'administrator login');
   const adminBeforeRestart=await assertMe(adminCookie,adminEmail,'administrator session before restart');
   assert.equal(adminBeforeRestart.role,'admin');
@@ -141,6 +161,7 @@ async function run(){
   assert.equal(googleSignup.response.status,201,googleSignup.body.error);
   assert.equal(googleSignup.body.user.email,googleEmail);
   const googleSignupCookie=cookiePair(googleSignup,'Google signup');
+  assertPersistentCookie(googleSignup,'Google signup');
   assertStoredHashedSession(googleSignupCookie,'Google signup');
   await assertMe(googleSignupCookie,googleEmail,'Google signup session before restart');
   await restart();
@@ -154,12 +175,13 @@ async function run(){
   const googleLogin=await request('/api/auth/google',{method:'POST',body:JSON.stringify({credential})});
   assert.equal(googleLogin.response.status,200,googleLogin.body.error);
   const googleLoginCookie=cookiePair(googleLogin,'Google login');
+  assertPersistentCookie(googleLogin,'Google login');
   assertStoredHashedSession(googleLoginCookie,'Google login');
   await assertMe(googleLoginCookie,googleEmail,'Google login session before restart');
   await restart();
   await assertMe(googleLoginCookie,googleEmail,'Google login session after restart');
 
-  console.log('✓ Registration, password, admin, and Google sessions survive restarts; hashed tokens revoke cleanly on logout');
+  console.log('✓ Registration, password, admin, and Google sessions persist for 30 days across restarts; opt-out and logout revocation still work');
 }
 run().catch(error=>{console.error(error.stack||error);if(childOutput)console.error(childOutput);process.exitCode=1}).finally(async()=>{
   await stopServer();

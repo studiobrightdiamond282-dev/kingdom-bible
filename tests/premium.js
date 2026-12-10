@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.16');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.17');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.16',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.17',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -200,9 +200,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
 
   /* ---- "keep me signed in" is a cookie lifetime decision, not stored plaintext ---- */
   const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:true})});
-  assert(/Max-Age=/.test(keep.cookie),'remembering must promote the session to a 30-day cookie');
+  assert(/Max-Age=/.test(keep.cookie)&&/Expires=/.test(keep.cookie),'remembering must promote the session to a 30-day persistent cookie');
   const temp=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
-  assert(!/Max-Age=/.test(temp.cookie),'opting out must leave a session cookie that dies with the browser');
+  assert(!/(?:Max-Age|Expires)=/.test(temp.cookie),'opting out must leave a session cookie that dies with the browser');
 
   /* ---- forgot password: no account enumeration, admin-issued single-use code ---- */
   const known=await request('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email:'a@example.com'})});
