@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.17');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.18');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.17',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.18',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -341,10 +341,14 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
       'sign-in must not open the plan screen immediately after authenticating');
     assert(!/user=d\.user;g\.onAuth&&g\.onAuth\(user\);account\(\)/.test(prem.split('googleButton')[1]||''),
       'Google sign-in must not open the plan screen either');
-    assert(/function afterAuth\(u\)\{[\s\S]{0,400}g\.onAuth\(u\)[\s\S]{0,120}close\(\)/.test(prem),
+    assert(/function afterAuth\(u\)\{[\s\S]{0,260}if\(!u\)\{[\s\S]{0,100}reloadAfterAuth\(\);return true\}/.test(prem),
+      'a verified login with a missing cached user must recover from the server session instead of prompting for credentials again');
+    assert(/function afterAuth\(u\)\{[\s\S]{0,900}g\.onAuth\(u\)[\s\S]{0,400}close\(\)/.test(prem),
       'afterAuth must hand a valid account back to the shell and close the modal');
-    assert(/if\(!u\|\|typeof g\.onAuth!==\x27function\x27\)return false/.test(prem),
-      'an empty cached user must not be mistaken for an explicit sign-out');
+    assert(/if\(!handedOff\)\{reloadAfterAuth\(\);return true\}/.test(prem)&&/function reloadAfterAuth\(\)\{try\{setTimeout/.test(prem),
+      'a verified session must recover through startup session restore if the shell handoff is absent or throws');
+    assert(/root\(\)\.querySelector\('#premiumAuth'\)\.onsubmit[\s\S]{0,1500}if\(!afterAuth\(user\)\)/.test(prem),
+      'email sign-in must use the shared verified-auth handoff');
     assert(authFix.includes('revision !== (Number(window.__kbAccountRevision) || 0)')&&authFix.includes('window.__kbAuthKnown'),
       'fallback account lookups must not overwrite a newer sign-in');
     assert(authFix.includes('if (u === undefined) { revalidate(n - 1); return; }'),

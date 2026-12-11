@@ -239,17 +239,29 @@ function close(){root().innerHTML=''}
    paywall instead of reaching the app. Hand control back to the shell and let
    the trial banner explain the plan; "View plans" stays one tap away on Profile.
    onAuth already tears down the welcome gate and repaints identity in app.js. */
+function reloadAfterAuth(){try{setTimeout(()=>{try{g.location?.reload?.()}catch{}},0)}catch{}}
 function afterAuth(u){
-  /* A missing cached user is not a sign-out. In particular, never let a stale
-     session probe turn the trial button into the app's explicit sign-out path. */
-  if(!u||typeof g.onAuth!=='function')return false;
+  /* A missing cached user is not a sign-out. The login endpoint has already
+     succeeded, so let startup re-read the cookie rather than blaming credentials. */
+  if(!u){try{close()}catch{}reloadAfterAuth();return true}
   setUser(u);
-  try{g.onAuth(u)}catch(error){console.error('Could not open the app after sign-in',error);return false}
+  let handedOff=false;
+  if(typeof g.onAuth==='function'){
+    try{g.onAuth(u);handedOff=true}
+    catch(error){console.error('Could not open the app after sign-in; restoring the verified session',error)}
+  }
   try{close()}catch{}
+  /* The server has already accepted the credentials and set the session cookie.
+     If the shell handler is missing or crashed, reload into the normal startup
+     session check instead of leaving the reader on a form that asks them to retry. */
+  if(!handedOff){reloadAfterAuth();return true}
   /* If Paystack returned here after the session expired during checkout, finish
-     verification immediately after the customer signs back in. */
-  const params=new URLSearchParams(location.search);
-  if(params.has('reference')||params.has('trxref'))void verifyPendingPayment();
+     verification immediately after the customer signs back in. This is secondary
+     to the successful login and must never turn it into an apparent auth failure. */
+  try{
+    const params=new URLSearchParams(location.search);
+    if(params.has('reference')||params.has('trxref'))void verifyPendingPayment();
+  }catch{}
   return true;
 }
 /* Sign out from anywhere in the shell. Clears the session server-side, drops the

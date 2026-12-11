@@ -43,7 +43,7 @@ ctx.renderHome().then(()=>{
   ok('no NaN leaked',!/NaN/.test(h));
   ok('greeted by name (Ada)',h.includes('Good ')&&h.includes('Ada'));
   ok('verse-of-the-day present',h.includes('VERSE OF THE DAY')&&h.includes('For God so loved'));
-  ok('verse ref rendered',/<cite>— [A-Za-z ]+ \d+:\d+<\/cite>/.test(h));
+  ok('verse ref rendered',/<cite>— (?:[1-3] )?[A-Za-z ]+ \d+:\d+<\/cite>/.test(h));
   ok('continue reading + book initial',h.includes('CONTINUE READING')&&h.includes('book-mark'));
   ok('devotional card',h.includes("TODAY'S DEVOTIONAL")&&h.includes('Walking by Faith'));
   ok('reading stats: streak',h.includes('>3</strong>')||h.includes('day reading streak'));

@@ -153,7 +153,7 @@ let base='';
 
     const source=fs.readFileSync(path.join(root,'public/premium.js'),'utf8');
     assert(source.includes("q.has('reference')")&&source.includes("q.has('trxref')"),'client resumes verification after returning to root');
-    assert(/function afterAuth\(u\)[\s\S]{0,700}verifyPendingPayment\(\)/.test(source),'re-authentication after a checkout redirect resumes verification automatically');
+    assert(/function afterAuth\(u\)[\s\S]{0,1400}verifyPendingPayment\(\)/.test(source),'re-authentication after a checkout redirect resumes verification automatically');
     console.log('✓ Paystack test checkout, authenticated verification, HMAC webhook, currency/metadata checks, referrals, and idempotent settlement');
   }catch(error){console.error(error.stack||error);process.exitCode=1}
   finally{

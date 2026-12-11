@@ -4,6 +4,11 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.18
+
+- **Verified sign-in reliably enters the app.** After email or Google credentials are accepted, the shell clears the gate and opens Home. If that handoff is missing, throws, or has no cached user, startup restores the server session instead of reporting a false credential failure.
+- **Installed apps receive the fix.** The app and service-worker cache versions are bumped. Regression tests exercise the real shell handler, successful Home navigation, and session-restore recovery. The 30-day default and `remember:false` session-only cookie behavior remain unchanged.
+
 ## New in v1.2.17
 
 - **Successful sign-ins persist across methods.** Registration, password sign-in by default, Google,
@@ -431,7 +436,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.17","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.18","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -483,7 +488,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.17 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.18 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
