@@ -13,7 +13,7 @@ class Element{
   setAttribute(){}
 }
 const elements=new Map();
-for(const id of ['voiceMic','voiceStatus','voiceHint','voiceTranscript','voiceLog','voiceTr','voiceLang','voiceMode','voiceNumStyle','voiceDevice','voiceMeterFill','voiceMeterHint'])elements.set('#'+id,new Element());
+for(const id of ['voiceMic','voiceStatus','voiceHint','voiceTranscript','voiceLog','voiceTr','voiceLang','voiceAuto','voiceNumStyle','voiceDevice','voiceMeterFill','voiceMeterHint'])elements.set('#'+id,new Element());
 global.document={querySelector:s=>elements.get(s)||new Element()};
 global.localStorage={getItem:()=>null,setItem:()=>{}};
 global.location={hostname:'localhost'};
@@ -29,7 +29,6 @@ global.KingdomRef=REF;
 delete require.cache[require.resolve('../public/voice.js')];
 require('../public/voice.js');
 const Voice=global.KingdomVoice;
-Voice.settings.mode='auto'; // The timing tests exercise the instant-send path unless a mode is under test.
 const hooks={books,present:hit=>{calls.push(hit);return Promise.resolve({ref:REF.format(hit,books)})},gotoVerse:()=>Promise.resolve({ref:'John 3:16'}),next:()=>Promise.resolve(),prev:()=>Promise.resolve(),blank:()=>Promise.resolve(),show:()=>Promise.resolve(),notify:()=>{}};
 let calls=[];
 
@@ -38,27 +37,6 @@ function frame(text,isFinal=false){
 }
 function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
 async function main(){
-  Voice.bind(hooks);
-  assert(['off','suggest','auto'].includes(Voice.settings.mode),'Voice Preacher Mode exposes one of the three supported follow modes');
-  assert(Voice.cardHtml().includes('id="voiceMode"')&&Voice.cardHtml().includes('Suggest · stage for review')&&Voice.cardHtml().includes('Auto · send live'),'Voice Mode UI offers Off, Suggest, and Auto');
-
-  /* Off keeps the transcript running but never executes Scripture or voice commands. */
-  Voice.settings.mode='off';calls=[];Voice.start();frame('John 3:16 for the next point');
-  assert.equal(calls.length,0,'Off mode never sends Scripture');
-  assert(elements.get('#voiceTranscript').innerHTML.includes('John 3:16'),'Off mode still shows the live transcript');
-  frame('next verse');
-  assert.equal(calls.length,0,'Off mode is transcript-only, including voice commands');
-  Voice.stop(true);
-
-  /* Suggest prepares a preview without sending to On Air. */
-  const suggested=[];
-  Voice.bind(Object.assign({},hooks,{suggest:hit=>{suggested.push(hit);return Promise.resolve({ref:'John 3:16'})}}));
-  Voice.settings.mode='suggest';calls=[];Voice.start();frame('John 3:16 for the next point');await wait(0);
-  assert.equal(suggested.length,1,'Suggest mode stages the recognised passage');
-  assert.equal(calls.length,0,'Suggest mode does not send the passage live');
-  assert(elements.get('#voiceLog').innerHTML.includes('staged in Preview'),'Suggest mode explains where the passage went');
-  Voice.stop(true);
-  Voice.settings.mode='auto';
   Voice.bind(hooks);
   Voice.start();
   assert(recogniser,'Voice Mode started a recogniser double');

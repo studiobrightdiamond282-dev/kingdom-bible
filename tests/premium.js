@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.3.1');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.15');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.3.1',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.15',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -198,16 +198,11 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert.equal(hugeRes.body.error,'Payload too large','an oversized request must explain itself, not fail silently');
   assert.equal((await request('/api/account/profile',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({avatar:''})})).body.user.avatar,'','the photo must be removable');
 
-  /* ---- every sign-in is persistent; stale clients cannot opt out ---- */
-  const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a'})});
-  assert(/Max-Age=2592000/.test(keep.cookie)&&/Expires=/.test(keep.cookie),'every password sign-in must receive a 30-day persistent cookie');
-  assert(/HttpOnly/.test(keep.cookie)&&/SameSite=Lax/.test(keep.cookie),'the persistent session cookie remains HttpOnly and SameSite=Lax');
-  const legacyOptOut=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
-  assert(/Max-Age=2592000/.test(legacyOptOut.cookie)&&/Expires=/.test(legacyOptOut.cookie),'a stale remember:false client must still receive a persistent cookie');
-  const premiumUi=fs.readFileSync(path.join(__dirname,'..','public','premium.js'),'utf8');
-  assert(!premiumUi.includes('authRemember'),'the sign-in UI must not offer an accidental session-only option');
-  assert(premiumUi.includes('remember:true'),'the current client must explicitly request persistent sessions for compatibility with older services');
-  assert(premiumUi.includes('Your session persists for 30 days and renews when seven days or less remain.')&&premiumUi.includes('Sign out from Profile to end it now.'),'the sign-in reminder must match the server renewal window and explicit sign-out path');
+  /* ---- "keep me signed in" is a cookie lifetime decision, not stored plaintext ---- */
+  const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:true})});
+  assert(/Max-Age=/.test(keep.cookie),'remembering must promote the session to a 30-day cookie');
+  const temp=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
+  assert(!/Max-Age=/.test(temp.cookie),'opting out must leave a session cookie that dies with the browser');
 
   /* ---- forgot password: no account enumeration, admin-issued single-use code ---- */
   const known=await request('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email:'a@example.com'})});
@@ -296,7 +291,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const icon192=await fetch(base+'/icons/icon-192.png');
   assert.equal(icon192.headers.get('content-type'),'image/png','the app icon must be a real PNG');
 
-  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, persistent sessions, password recovery, update notification');
+  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, keep-me-signed-in, password recovery, update notification');
 /* ---- admin can reset or delete an account ---- */
   {
     /* The portal previously had no way to remove the throwaway accounts created while
@@ -346,14 +341,10 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
       'sign-in must not open the plan screen immediately after authenticating');
     assert(!/user=d\.user;g\.onAuth&&g\.onAuth\(user\);account\(\)/.test(prem.split('googleButton')[1]||''),
       'Google sign-in must not open the plan screen either');
-    assert(/function afterAuth\(u\)\{[\s\S]{0,260}if\(!u\)\{[\s\S]{0,100}reloadAfterAuth\(\);return true\}/.test(prem),
-      'a verified login with a missing cached user must recover from the server session instead of prompting for credentials again');
-    assert(/function afterAuth\(u\)\{[\s\S]{0,900}g\.onAuth\(u\)[\s\S]{0,400}close\(\)/.test(prem),
+    assert(/function afterAuth\(u\)\{[\s\S]{0,400}g\.onAuth\(u\)[\s\S]{0,120}close\(\)/.test(prem),
       'afterAuth must hand a valid account back to the shell and close the modal');
-    assert(/if\(!handedOff\)\{reloadAfterAuth\(\);return true\}/.test(prem)&&/function reloadAfterAuth\(\)\{try\{setTimeout/.test(prem),
-      'a verified session must recover through startup session restore if the shell handoff is absent or throws');
-    assert(/root\(\)\.querySelector\('#premiumAuth'\)\.onsubmit[\s\S]{0,1500}if\(!afterAuth\(user\)\)/.test(prem),
-      'email sign-in must use the shared verified-auth handoff');
+    assert(/if\(!u\|\|typeof g\.onAuth!==\x27function\x27\)return false/.test(prem),
+      'an empty cached user must not be mistaken for an explicit sign-out');
     assert(authFix.includes('revision !== (Number(window.__kbAccountRevision) || 0)')&&authFix.includes('window.__kbAuthKnown'),
       'fallback account lookups must not overwrite a newer sign-in');
     assert(authFix.includes('if (u === undefined) { revalidate(n - 1); return; }'),
@@ -380,7 +371,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
        inside ONE .then() callback, with renderButton never chained off initialize(). */
     assert(!/\.then\(\s*api\s*=>\s*api\.renderButton/.test(prem),
       'renderButton must never be chained onto the promise returned by initialize() (initialize() returns undefined)');
-    assert(/\.then\(\s*api\s*=>\s*\{[\s\S]{0,400}?api\.initialize\([\s\S]{0,1800}?api\.renderButton\(/.test(prem),
+    assert(/\.then\(\s*api\s*=>\s*\{[\s\S]{0,400}?api\.initialize\([\s\S]{0,1200}?api\.renderButton\(/.test(prem),
       'initialize() and renderButton() must both be called inside the same .then() callback');
     assert(/api\.renderButton\(host/.test(prem),'renderButton must mount onto the host element');
     assert(/if\s*\(\s*!errorBox\.parentNode\s*\)/.test(prem),
@@ -391,8 +382,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
     assert(!/KingdomPremium\.onAuth/.test(applyLine),'applyAccount must not overwrite KingdomPremium.onAuth');
     assert(/if\(!u\)\{applyAccount\(null\)[\s\S]{0,180}showSignInGate\(\)/.test(app),'a sign-out must clear the account and restore the blocking gate');
     assert(/id="profileSignOut"/.test(app),'Profile must render a sign-out button');
-    assert(/function bindProfileSignOutButton\(button\)[\s\S]{0,500}signOut\?\.\(\)/.test(app),'the Profile sign-out helper must call KingdomPremium.signOut');
-    assert(/if\(pending\|\|button\.disabled\)return/.test(app),'the Profile sign-out handler must ignore duplicate taps while pending');
+    assert(/profileSignOut[\s\S]{0,200}signOut\?\.\(\)/.test(app),'the Profile sign-out button must call KingdomPremium.signOut');
     assert(/shareApp,signOut,supportText/.test(prem),'premium.js must export signOut');
     assert(/await signOut\(\)/.test(prem),'the in-modal sign out must reuse the shared signOut helper');
     assert(/function saveQuiet\(\)/.test(app),'a DOM-free persist must exist for the voice path');
