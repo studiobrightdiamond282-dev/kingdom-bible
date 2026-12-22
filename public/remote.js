@@ -11,7 +11,7 @@ const trLabel=t=>TRS[t]||String(t||'').toUpperCase()||'—';
    response prove otherwise, so a dead hub is never shown as a live connection. */
 let hubOnline=false;
 let code=(location.search.match(/[?&]code=([A-Za-z0-9]{4,6})/)||[])[1]||localStorage.getItem(KEY)||'';
-let tr='kjv', es=null, books=[], busy=false,outputHeld=false;
+let tr='kjv', es=null, books=[], busy=false;
 
 function toast(msg,kind){
   const t=$('#toast');t.textContent=msg;t.className='remote-toast show '+(kind||'');
@@ -40,14 +40,6 @@ async function api(path,opts){
   return d;
 }
 function setLink(on){$('#linkDot').className='remote-dot '+(on?'on':'')}
-function setOutputHeld(held){
-  outputHeld=!!held;
-  const notice=$('#holdNotice');if(notice)notice.hidden=!outputHeld;
-  document.querySelectorAll('#refInput,#sendBtn,#themeSeg button,[data-act]').forEach(el=>{
-    const slideNav=live.kind==='slide'&&live.book==null&&['prev','next'].includes(el.dataset.act);
-    el.disabled=outputHeld||slideNav;
-  });
-}
 function showCtl(){ $('#pairPane').hidden=true; $('#ctlPane').hidden=false; }
 function showPair(msg){ $('#pairPane').hidden=false; $('#ctlPane').hidden=true; if(msg)$('#pairMsg').textContent=msg; }
 
@@ -56,8 +48,8 @@ async function pair(){
   if(c.length<4)return showPair('Enter the 4–6 character service code shown on the presenter screen.');
   $('#pairBtn').disabled=true;$('#pairBtn').textContent='Connecting…';
   try{
-    const status=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});
-    code=c;localStorage.setItem(KEY,c);setOutputHeld(status.hold);showCtl();openStream();
+    await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});
+    code=c;localStorage.setItem(KEY,c);showCtl();openStream();
     toast('Connected','ok');
   }catch(e){ showPair(hubOffline(e.message)); }
   finally{ $('#pairBtn').disabled=false;$('#pairBtn').textContent='Connect'; }
@@ -80,9 +72,8 @@ function openStream(){
   if(es){es.close();es=null}
   try{ es=new EventSource('/api/stream?code='+encodeURIComponent(code)); }
   catch(e){ setLink(false); return; }
-  es.addEventListener('hello',e=>{const d=JSON.parse(e.data);setLink(true);setOutputHeld(d.hold);paint(d.presentation)});
+  es.addEventListener('hello',e=>{setLink(true);paint(JSON.parse(e.data).presentation)});
   es.addEventListener('presentation',e=>{setLink(true);paint(JSON.parse(e.data))});
-  es.addEventListener('hold',e=>setOutputHeld(JSON.parse(e.data).hold));
   es.onopen=()=>setLink(true);
   es.onerror=()=>setLink(false);
 }
@@ -103,12 +94,11 @@ let live={blank:true};
 function paint(p){
   if(!p)return;
   live=p;
-  $('#nowText').textContent=p.blank?'(blank)':p.kind==='slide'?`${p.title||'Sermon point'}${p.text?'\n'+p.text:''}`:(p.text||'Nothing yet');
-  $('#nowRef').textContent=p.blank?'':p.kind==='slide'?(p.ref||'SERMON POINT'):(p.ref||'')+' · '+trLabel(p.translation);
+  $('#nowText').textContent=p.blank?'(blank)':(p.text||'Nothing yet');
+  $('#nowRef').textContent=p.blank?'':(p.ref||'')+' · '+trLabel(p.translation);
   if(p.theme)[...$('#themeSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.theme===p.theme));
   const bb=document.querySelector('[data-act="blank"]');
   if(bb){bb.textContent=p.blank?'Show verse':'Blank';bb.classList.toggle('active',!!p.blank)}
-  setOutputHeld(outputHeld);
 }
 function currentTheme(){const on=$('#themeSeg .on');return on?on.dataset.theme:'royal'}
 /* ---------- verse sending ---------- */
@@ -159,7 +149,7 @@ $('#sendBtn').onclick=send;
 $('#refInput').oninput=e=>suggest(e.target.value);
 $('#refInput').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();send()}};
 $('#leaveBtn').onclick=()=>{
-  localStorage.removeItem(KEY);if(es)es.close();code='';setOutputHeld(false);
+  localStorage.removeItem(KEY);if(es)es.close();code='';
   showPair('');$('#codeInput').value='';setLink(false);toast('Disconnected');
 };
 document.addEventListener('click',e=>{
@@ -174,7 +164,7 @@ document.addEventListener('click',e=>{
     [...$('#themeSeg').children].forEach(x=>x.classList.toggle('on',x===th));
     /* keep whatever verse is live, only change the look */
     return act({type:'presentation',payload:{
-      kind:live.kind||'scripture',title:live.title||'',ref:live.ref||'',label:live.label||'',text:live.text||'',verses:live.verses||[],
+      ref:live.ref||'',label:live.label||'',text:live.text||'',verses:live.verses||[],
       book:live.book,chapter:live.chapter,verse:live.verse,verseEnd:live.verseEnd,
       church:live.church||'',translation:live.translation||tr,theme:th.dataset.theme,blank:!!live.blank
     }});
@@ -188,7 +178,7 @@ document.addEventListener('click',e=>{
   $('#codeInput').value=code;
   await loadBooks();
   if(code){
-    try{ const status=await api('/api/session/status',{method:'POST',body:JSON.stringify({code})}); setOutputHeld(status.hold);showCtl();openStream(); }
+    try{ await api('/api/session/status',{method:'POST',body:JSON.stringify({code})}); showCtl(); openStream(); }
     catch{ showPair(hubOnline?'Previous session expired. Enter the current code.':hubOffline('')); }
   } else showPair(hubOnline?'Enter the service code shown in Ministry Mode.':hubOffline(''));
   if(!hubOnline)setLink(false);
