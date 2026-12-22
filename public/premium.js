@@ -222,10 +222,17 @@ function afterAuth(u){
 /* Sign out from anywhere in the shell. Clears the session server-side, drops the
    cached user, and re-runs the same onAuth(null) path the app already handles. */
 async function signOut(){
-  try{await api('/api/auth/logout',{method:'POST'})}catch{}
+  try{await api('/api/auth/logout',{method:'POST'})}catch{
+    const copy='Sign-out could not be confirmed. Check your connection and try again; this device is still signed in.';
+    const modal=root()?.querySelector('.modal');
+    if(modal){let message=modal.querySelector('[data-signout-error]');if(!message){message=document.createElement('div');message.className='premium-form-error';message.dataset.signoutError='';modal.append(message)}message.textContent=copy}
+    else if(typeof g.toast==='function')g.toast(copy,'error');
+    return false;
+  }
   setUser(null);
   try{g.onAuth&&g.onAuth(null)}catch{}
   try{localStorage.removeItem('kb.lastEmail')}catch{}
+  return true;
 }
 function shell(body,cls='premium-modal'){root().innerHTML=`<div class="modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${body}</div></div>`;root().querySelector('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))close()};root().querySelectorAll('[data-premium-close]').forEach(b=>b.onclick=close)}
 function planCards(){
@@ -235,7 +242,7 @@ function planCards(){
 }
 function bindAdminPlanNotice(){
   const button=root()?.querySelector('#switchMemberAccount');
-  if(button)button.onclick=async()=>{await signOut();landing()};
+  if(button)button.onclick=async()=>{if(await signOut())auth('login')};
 }
 function referralBlock(role){
   if(role==='admin')return`<div class="referral-box" role="status"><strong>Referral rewards are for member accounts</strong><p>This administrator account has no referral code. Its app link cannot track signups or earn referral rewards. Sign out and use a standard member account to get a trackable referral link.</p></div>`;
@@ -253,7 +260,7 @@ function landing(){shell(`<div class="modal-head"><div><div class="eyebrow">KING
 function auth(mode){
   const remembered=mode==='login'?(localStorage.getItem('kb.lastEmail')||''):'';
   const pendingRef=new URLSearchParams(location.search).get('ref')||'';
-  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row"><label class="check"><input type="checkbox" id="authRemember" checked><span>Keep me signed in</span></label><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div><div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row" style="justify-content:space-between"><span style="color:var(--muted);font-size:11px">Signed in on this device for 30 days.</span><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div><div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
   bindPasswordToggle();
   const back=root().querySelector('#authBack'),fgt=root().querySelector('#forgotLink');
   if(back)back.onclick=landing;
@@ -263,12 +270,11 @@ function auth(mode){
     e.preventDefault();
     const err=root().querySelector('#authError');err.textContent='';
     const email=root().querySelector('#authEmail').value.trim();
-    const remember=root().querySelector('#authRemember')?.checked!==false;
     /* Only the email is remembered, never the password. Saving a password to
        localStorage would expose every account on a shared ministry laptop. */
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
     try{
-      const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef,remember})});
+      const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef})});
       setUser(d.user);afterAuth(user);
     }catch(x){err.textContent=x.message}
   };
@@ -334,7 +340,7 @@ function account(){const e=user||{};const warning=e.status==='trial'&&e.daysRema
   shell(`<div class="modal-head"><div><div class="eyebrow">${e.role==='admin'?'ADMINISTRATOR ACCESS':'YOUR KINGDOM BIBLE ACCOUNT'}</div><h2>Welcome, ${esc(e.name||e.email)}</h2><p>${e.status==='trial'?'30-day free trial':e.status==='expired'?'Trial expired':e.status==='admin'?'Unlimited admin access':String(e.plan||'').toUpperCase()+' plan'}${e.daysRemaining!=null?' · '+e.daysRemaining+' days remaining':''}</p></div><button class="close-btn" data-premium-close>×</button></div>${warning}${continueBlock}${paymentNotice()}${accountSummary}<h3 class="premium-section-title">${e.role==='admin'?'Administrator access':'Choose your plan'}</h3><div class="premium-plans">${planCards()}</div>${referralBlock(e.role)}<div class="premium-footer"><button class="secondary-btn" id="premiumLogout">Sign out</button><a href="/privacy" target="_blank">Privacy</a><a href="/refund" target="_blank">Refunds</a><a href="${esc(supportText())}" target="_blank" rel="noopener">WhatsApp support</a></div>`,'premium-modal');/* Reuses afterAuth on purpose: it is the exact path a fresh sign-in takes, so the
    trial banner repaints and Home is reached the same way — no second code path that
    can drift from the one already covered by tests. */
-const cont=root().querySelector('#trialContinue');if(cont)cont.onclick=()=>afterAuth(user);const logout=root().querySelector('#premiumLogout');if(logout)logout.onclick=async()=>{await signOut();landing()};const withdrawButton=root().querySelector('#withdrawOpen');if(withdrawButton)withdrawButton.onclick=withdraw;const copyButton=root().querySelector('#copyReferral');if(copyButton)copyButton.onclick=async()=>{const i=root().querySelector('#referralLink');i.select();try{await navigator.clipboard.writeText(referralLink())}catch{document.execCommand&&document.execCommand('copy')}};const shareButton=root().querySelector('#shareReferral');if(shareButton)shareButton.onclick=()=>shareApp();bindAdminPlanNotice();bindBuy();}
+const cont=root().querySelector('#trialContinue');if(cont)cont.onclick=()=>afterAuth(user);const logout=root().querySelector('#premiumLogout');if(logout)logout.onclick=async()=>{if(await signOut())auth('login')};const withdrawButton=root().querySelector('#withdrawOpen');if(withdrawButton)withdrawButton.onclick=withdraw;const copyButton=root().querySelector('#copyReferral');if(copyButton)copyButton.onclick=async()=>{const i=root().querySelector('#referralLink');i.select();try{await navigator.clipboard.writeText(referralLink())}catch{document.execCommand&&document.execCommand('copy')}};const shareButton=root().querySelector('#shareReferral');if(shareButton)shareButton.onclick=()=>shareApp();bindAdminPlanNotice();bindBuy();}
 /* Share the app itself. The referral code travels in the URL, so a new user who opens
    the link and signs up credits the person who shared it. */
 async function shareApp(){

@@ -49,6 +49,16 @@ async function run(){
   resolveRequest(5,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
   await staleSignedInProbe;
   assert.equal(sandbox.KingdomPremium.user,null,'a delayed signed-in response cannot undo an explicit sign-out');
-  console.log('✓ Stale /api/auth/me responses cannot undo sign-in or sign-out');
+
+  const restoredSession=sandbox.KingdomPremium.load();
+  resolveRequest(7,{ok:true,googleClientId:'public-client-id'});
+  resolveRequest(8,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
+  await restoredSession;
+  const failedLogout=sandbox.KingdomPremium.signOut();
+  assert.equal(pending[9].url,'/api/auth/logout','a second sign-out still asks the server to revoke the session');
+  pending[9].reject(new Error('offline'));
+  assert.equal(await failedLogout,false,'a failed server revocation is not reported as a successful sign-out');
+  assert.equal(sandbox.KingdomPremium.user.email,'reader@example.invalid','the cached account remains signed in until logout is confirmed');
+  console.log('✓ Stale /api/auth/me responses cannot undo sign-in or sign-out; failed revocation leaves the account signed in');
 }
 run().catch(error=>{console.error(error.stack||error);process.exitCode=1});

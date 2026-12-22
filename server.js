@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.15';
+const APP='KINGDOM BIBLE',VERSION='1.2.16';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -344,11 +344,11 @@ function savePremiumStore(){
   }));
   fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))
 }
-function createAuthSession(req,res,record,opts={}){
+function createAuthSession(req,res,record){
   const token=crypto.randomBytes(32).toString('hex'),now=Date.now();
-  const session={...record,createdAt:now,expiresAt:now+AUTH_SESSION_TTL_MS};
+  const session={...record,persistent:true,createdAt:now,expiresAt:now+AUTH_SESSION_TTL_MS};
   premiumSessions.set(sessionTokenHash(token),session);
-  setSession(req,res,token,opts);
+  setSession(req,res,token,session.expiresAt);
   return session;
 }
 function uid(prefix){return prefix+'_'+crypto.randomBytes(9).toString('hex')}
@@ -356,14 +356,16 @@ function referralCode(){return 'KB'+crypto.randomBytes(4).toString('hex').toUppe
 function passwordHash(password){const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(String(password),salt,32).toString('hex')}
 function passwordOk(password,stored){try{const [salt,hash]=String(stored).split(':');const got=crypto.scryptSync(String(password),salt,32);return crypto.timingSafeEqual(got,Buffer.from(hash,'hex'))}catch{return false}}
 function parseCookies(req){return Object.fromEntries(String(req.headers.cookie||'').split(';').map(x=>x.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2))}
-function setSession(req,res,session,opts={}){
-  /* The cookie stays HttpOnly and SameSite=Lax. Only "Keep me signed in" gets a
-     30-day browser cookie; the server stores a hash of its token so it can restore
-     the session after a service restart without persisting a reusable bearer token. */
+function setSession(req,res,session,expiresAt=Date.now()+AUTH_SESSION_TTL_MS){
+  /* Every sign-in persists across refreshes and browser restarts for the same
+     30-day lifetime as the server-side session. The cookie is HttpOnly and the
+     account store contains only a hash of its bearer token, so logout can revoke
+     it and a service restart can restore it without saving a reusable token. */
   const proto=String(req.headers?.['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
   const secure=proto==='https'||!!req.socket.encrypted;
-  const maxAge=opts.remember===false?'':`; Max-Age=${30*86400}`;
-  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/${maxAge}${secure?'; Secure':''}`);
+  const expiry=Number(expiresAt)||Date.now()+AUTH_SESSION_TTL_MS;
+  const maxAge=Math.floor(AUTH_SESSION_TTL_MS/1000);
+  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/; Expires=${new Date(expiry).toUTCString()}; Max-Age=${maxAge}${secure?'; Secure':''}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')}
 function auth(req){
@@ -805,21 +807,18 @@ const server=http.createServer(async(req,res)=>{
       return json(res,201,{ok:true,user:publicUser(u),message:'Your 30-day free trial has started'});
     }
     if(p==='/api/auth/logout'&&req.method==='POST'){const c=parseCookies(req).kb_session;if(c&&premiumSessions.delete(sessionTokenHash(c)))savePremiumStore();clearSession(res);return json(res,200,{ok:true})}
-    /* ---------- "Keep me signed in" ----------
-       "Remember my password" must never store the password itself: anyone with the
-       device could read it straight out of localStorage. Instead the browser keeps
-       only the email for prefill, and the SERVER decides how long the session token
-       lives. Default = session cookie that dies with the browser tab; opted-in = a
-       30-day Max-Age cookie that survives a restart. */
+    /* ---------- persistent sign-in ----------
+       Credentials are never stored in the browser. Every successful sign-in gets
+       a server-revocable 30-day cookie that survives refreshes and restarts. */
     if(p==='/api/auth/login'&&req.method==='POST'){
-      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||''),remember=b.remember!==false;
-      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
+      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
+      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{persistentSession:true});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
       const u=premiumStore.users.find(x=>x.email===email);
       if(!u||!passwordOk(password,u.passwordHash))return json(res,401,{ok:false,error:'Email or password is incorrect'});
       /* A Google-only account has a random throwaway password. Saying so is far more
          use than a bare "incorrect", and avoids sending people round a support loop. */
       if(u.authProvider==='google'&&!u.passwordSet)return json(res,401,{ok:false,error:'This account signs in with Google',useGoogle:true});
-      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email,persistent:remember},{remember});audit('auth.login',u.id,{remember});return json(res,200,{ok:true,user:publicUser(u)});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});audit('auth.login',u.id,{persistentSession:true});return json(res,200,{ok:true,user:publicUser(u)});
     }
     if(p==='/api/auth/me'&&req.method==='GET'){
       const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});

@@ -76,9 +76,9 @@ const htmlOnApi={status:200,json:false,body:null};
   const livePillAt=app.indexOf('const ready=!!phoneUrl');
   ok('the offline card is rendered before live phone pairing',offlineAt>0&&livePillAt>offlineAt,
      'offline@'+offlineAt+' pairing@'+livePillAt);
-  ok('the offline branch renders the live doorway first, then the local-only card',
-    /liveHubCardHtml\(\)/.test(app)&&/const offlineCard=`<section class="card connect-card hub-offline-card">/.test(app)
-    &&/return `\$\{liveHubCardHtml\(\)\}\$\{offlineCard\}`/.test(app));
+  ok('the offline branch renders one combined hub-guidance card',
+    /const offlineCard=`<section class="card connect-card hub-offline-card">/.test(app)
+    &&/return offlineCard;/.test(app)&&!/function liveHubCardHtml/.test(app));
   ok('the "Live session" pill is conditional on a live hub',
     /isLive\(hubState\)\?'<span class="status-dot"><\/span> Live session':'<span class="status-dot off"><\/span> This computer only'/.test(app));
   ok('a blank QR canvas is removed rather than shown',/qr-wrap'\)\?\.remove\(\)/.test(app));
@@ -131,9 +131,9 @@ const htmlOnApi={status:200,json:false,body:null};
     ok('server live hub defaults to the Render ministry hub',
       serverSrc.includes('https://kingdom-bible.onrender.com'));
     ok('hub-probe exports the live hub URL',/LIVE_HUB_URL/.test(probeSrc)&&/LIVE_HUB_URL=/.test(probeSrc));
-    ok('ministry renders the live doorway card with new-tab link',
-      /liveHubCardHtml/.test(app)&&/Open Live Ministry Hub/.test(app)&&/target="_blank"/.test(app)
-      &&/copyLiveHub/.test(app));
+    ok('ministry keeps one live-hub link inside the combined guidance card',
+      /connectCardHtml\(\)/.test(app)&&/Open Live Ministry Hub/.test(app)&&/target="_blank"/.test(app)
+      &&/id="openLiveHub"/.test(app)&&!/copyLiveHub/.test(app));
     ok('the live button carries ?source= into #ministry on the live stage',
       /function liveHubLink/.test(app)&&/source/.test(app)&&/#ministry/.test(app)
       &&/liveHubUrl\(\)\+q\+'#ministry'/.test(app));
@@ -148,7 +148,7 @@ const htmlOnApi={status:200,json:false,body:null};
       /getPassage\(cur\.ref,currentTranslation\)/.test(app)&&/text did not match its reference/.test(app));
     ok('the doorway resolves server config first, then probe, then fallback',
       /KingdomPremium\?\.config\?/.test(app)&&/LIVE_HUB_URL/.test(app));
-    ok('the doorway has premium gold styling',/\.live-hub-card/.test(css));
+    ok('the single connect card keeps its gold styling',/\.connect-card\{[\s\S]*?var\(--gold\)/.test(css));
     ok('README documents Render as the live ministry hub',
       fs.readFileSync(path.join(__dirname,'../README.md'),'utf8').includes('https://kingdom-bible.onrender.com'));
   }
