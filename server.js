@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.3.0';
+const APP='KINGDOM BIBLE',VERSION='1.3.1';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -332,7 +332,7 @@ const PREMIUM_CONFIG={
   liveHubUrl:String(process.env.LIVE_HUB_URL||'https://kingdom-bible.onrender.com').trim().replace(/\/+$/,''),
 };
 const AUTH_SESSION_TTL_MS=30*86400000;
-const AUTH_SESSION_COOKIE_MAX_AGE_SECONDS=AUTH_SESSION_TTL_MS/1000;
+const AUTH_SESSION_RENEW_WINDOW_MS=7*86400000;
 const premiumSessions=new Map();
 const sessionTokenHash=token=>crypto.createHash('sha256').update(String(token)).digest('hex');
 function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],analytics:{daily:{}}}}
@@ -363,12 +363,11 @@ function savePremiumStore(){
   }));
   fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))
 }
-function createAuthSession(req,res,record,opts={}){
-  const token=crypto.randomBytes(32).toString('hex'),now=Date.now();
-  const remember=opts.remember!==false,expiresAt=now+AUTH_SESSION_TTL_MS;
-  const session={...record,persistent:remember,createdAt:now,expiresAt};
+function createAuthSession(req,res,record){
+  const token=crypto.randomBytes(32).toString('hex'),now=Date.now(),expiresAt=now+AUTH_SESSION_TTL_MS;
+  const session={...record,persistent:true,createdAt:now,expiresAt};
   premiumSessions.set(sessionTokenHash(token),session);
-  setSession(req,res,token,{...opts,remember,expiresAt});
+  setSession(req,res,token,expiresAt);
   return session;
 }
 function uid(prefix){return prefix+'_'+crypto.randomBytes(9).toString('hex')}
@@ -376,23 +375,31 @@ function referralCode(){return 'KB'+crypto.randomBytes(4).toString('hex').toUppe
 function passwordHash(password){const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(String(password),salt,32).toString('hex')}
 function passwordOk(password,stored){try{const [salt,hash]=String(stored).split(':');const got=crypto.scryptSync(String(password),salt,32);return crypto.timingSafeEqual(got,Buffer.from(hash,'hex'))}catch{return false}}
 function parseCookies(req){return Object.fromEntries(String(req.headers.cookie||'').split(';').map(x=>x.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2))}
-function setSession(req,res,session,opts={}){
-  /* Every successful sign-in gets a persistent cookie by default, including
-     registration, Google and administrator sign-in. The password form can
-     explicitly opt out with remember:false. The cookie and server-side session
-     share the same 30-day expiry, while only a hash of its token is stored. */
+function setSession(req,res,token,expiresAt=Date.now()+AUTH_SESSION_TTL_MS){
+  /* Every auth flow receives the same HttpOnly, persistent cookie. Refresh it
+     only when near expiry; active readers stay signed in, while an idle device
+     eventually re-authenticates. Only a hash of the bearer token is persisted. */
   const proto=String(req.headers?.['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
   const secure=proto==='https'||!!req.socket.encrypted;
-  const remember=opts.remember!==false;
-  const expires=remember?`; Expires=${new Date(Number(opts.expiresAt)||Date.now()+AUTH_SESSION_TTL_MS).toUTCString()}; Max-Age=${AUTH_SESSION_COOKIE_MAX_AGE_SECONDS}`:'';
-  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/${expires}${secure?'; Secure':''}`);
+  const expiry=Number(expiresAt)||Date.now()+AUTH_SESSION_TTL_MS;
+  const maxAge=Math.max(0,Math.ceil((expiry-Date.now())/1000));
+  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Expires=${new Date(expiry).toUTCString()}; Max-Age=${maxAge}${secure?'; Secure':''}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT')}
-function auth(req){
+function auth(req,res){
   const token=parseCookies(req).kb_session;if(!token)return null;
-  const key=sessionTokenHash(token),session=premiumSessions.get(key);
-  if(session&&session.expiresAt<=Date.now()){premiumSessions.delete(key);savePremiumStore();return null}
-  return session||null;
+  const key=sessionTokenHash(token),session=premiumSessions.get(key),now=Date.now();
+  if(session&&session.expiresAt<=now){premiumSessions.delete(key);savePremiumStore();return null}
+  if(!session)return null;
+  /* Upgrade legacy browser-session tokens when they return, and roll forward
+     active persistent sessions when seven days or less remain. */
+  if(res&&(!session.persistent||session.expiresAt-now<=AUTH_SESSION_RENEW_WINDOW_MS)){
+    session.persistent=true;
+    session.expiresAt=now+AUTH_SESSION_TTL_MS;
+    setSession(req,res,token,session.expiresAt);
+    savePremiumStore();
+  }
+  return session;
 }
 /* ---------- Google Identity Services (ID token) verification ----------
    Dependency-free: Node imports a JWK directly, so we fetch Google's signing certs
@@ -456,17 +463,17 @@ function findUser(id){return premiumStore.users.find(u=>u.id===id)}
    silently leaves the old session signed in — which looks exactly like nothing
    happened. Returns how many tokens were killed so the caller can report it. */
 function dropSessionsFor(userId){let n=0;for(const [token,s]of premiumSessions)if(s.userId===userId){premiumSessions.delete(token);n++}return n}
-function sessionRecord(req){const a=auth(req);if(!a)return null;if(a.role==='admin')return{...a,user:null};const user=findUser(a.userId);return user?{...a,user}:null}
-function requireAuth(req,res){const s=sessionRecord(req);if(!s){json(res,401,{ok:false,error:'Please sign in'});return null}return s}
-function requireAdmin(req,res){const g=adminGate(req);if(!g.ok){denyAdmin(res,g);return null}const s=sessionRecord(req);if(!s||s.role!=='admin'){json(res,403,{ok:false,error:'Administrator access required'});return null}return s}
+function sessionRecord(req,res){const a=auth(req,res);if(!a)return null;if(a.role==='admin')return{...a,user:null};const user=findUser(a.userId);return user?{...a,user}:null}
+function requireAuth(req,res){const s=sessionRecord(req,res);if(!s){json(res,401,{ok:false,error:'Please sign in'});return null}return s}
+function requireAdmin(req,res){const g=adminGate(req,res);if(!g.ok){denyAdmin(res,g);return null}const s=sessionRecord(req,res);if(!s||s.role!=='admin'){json(res,403,{ok:false,error:'Administrator access required'});return null}return s}
 /* ---------- admin gate ------------
   /admin is protected by session-based authentication only.
   An admin session is created via POST /api/auth/login with admin credentials
   (PREMIUM_CONFIG.adminEmail / PREMIUM_CONFIG.adminPassword). No Tailscale,
   no tunnel, no IP allowlist — the same credentials work from localhost,
   Render, or any host that can reach this server. */
-function adminGate(req){
-  const s=sessionRecord(req);
+function adminGate(req,res){
+  const s=sessionRecord(req,res);
   if(!s)return{ok:false,why:'Please sign in'};
   if(s.role!=='admin')return{ok:false,why:'Administrator access required'};
   return{ok:true,how:'session'};
@@ -823,28 +830,27 @@ const server=http.createServer(async(req,res)=>{
       if(premiumStore.users.some(u=>u.email===email))return json(res,409,{ok:false,error:'An account with this email already exists'});
       const inviter=premiumStore.users.find(u=>u.referralCode===ref&&u.email!==email);const u=startUser(email,name,password,inviter?.referralCode||'');
       if(inviter){addWallet(inviter,100,'signup','Verified referral signup reward',{fromUser:u.id});notifyAdmin('referral.signup',inviter.email+' earned a referral signup reward',{referrer:inviter.id,newUser:u.id})}
-      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email},{remember:true});savePremiumStore();audit('auth.register',u.id,{referred:!!inviter});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});savePremiumStore();audit('auth.register',u.id,{referred:!!inviter});
       return json(res,201,{ok:true,user:publicUser(u),message:'Your 30-day free trial has started'});
     }
     if(p==='/api/auth/logout'&&req.method==='POST'){const c=parseCookies(req).kb_session;if(c&&premiumSessions.delete(sessionTokenHash(c)))savePremiumStore();clearSession(res);return json(res,200,{ok:true})}
-    /* ---------- "Keep me signed in" ----------
-       "Remember my password" must never store the password itself: anyone with the
-       device could read it straight out of localStorage. Instead the browser keeps
-       only the email for prefill, and the SERVER decides how long the session token
-       lives. Default = a persistent 30-day cookie; opting out leaves a browser-session
-       cookie. Registration, Google, and admin sign-ins are persistent by default. */
+    /* ---------- persistent sign-in ----------
+       Never store a password in the browser. Every successful sign-in receives
+       an HttpOnly 30-day idle-timeout cookie; active sessions renew automatically,
+       and only an explicit logout revokes them before expiry. The old remember:false
+       request field is ignored so older clients cannot create a session cookie. */
     if(p==='/api/auth/login'&&req.method==='POST'){
-      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||''),remember=b.remember!==false;
-      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email},{remember:true});audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
+      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
+      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
       const u=premiumStore.users.find(x=>x.email===email);
       if(!u||!passwordOk(password,u.passwordHash))return json(res,401,{ok:false,error:'Email or password is incorrect'});
       /* A Google-only account has a random throwaway password. Saying so is far more
          use than a bare "incorrect", and avoids sending people round a support loop. */
       if(u.authProvider==='google'&&!u.passwordSet)return json(res,401,{ok:false,error:'This account signs in with Google',useGoogle:true});
-      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email},{remember});audit('auth.login',u.id,{remember});return json(res,200,{ok:true,user:publicUser(u)});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});audit('auth.login',u.id,{persistent:true});return json(res,200,{ok:true,user:publicUser(u)});
     }
     if(p==='/api/auth/me'&&req.method==='GET'){
-      const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
+      const s=sessionRecord(req,res);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
     }
     if(p==='/api/payments/initialize'&&req.method==='POST'){
       const s=requireAuth(req,res);if(!s)return;
@@ -1086,7 +1092,7 @@ const server=http.createServer(async(req,res)=>{
         u.authProvider='google';u.googleSub=g.sub;u.googlePicture=g.picture;u.passwordSet=false;created=true;
         if(gInviter){addWallet(gInviter,100,'signup','Verified referral signup reward',{fromUser:u.id});notifyAdmin('referral.signup',gInviter.email+' earned a referral signup reward',{referrer:gInviter.id,newUser:u.id})}
       }
-      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email},{remember:true});savePremiumStore();
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});savePremiumStore();
       audit(linked?'auth.google.link':'auth.google',u.id,{provider:'google',created});
       return json(res,created?201:200,{ok:true,user:publicUser(u),message:created?'Welcome — your 30-day free trial has started':linked?'Google sign-in linked to your existing account':'Signed in with Google'});
     }
@@ -1227,7 +1233,7 @@ const server=http.createServer(async(req,res)=>{
       else if(p==='/admin'||p==='/admin/'||p==='/admin-portal.html'||p==='/admin.js'){
         /* Every private portal asset requires an existing administrator session.
            The public admin.html is only a static-host handoff page. */
-        const g=adminGate(req);
+        const g=adminGate(req,res);
         if(!g.ok){
           const html='<!doctype html><meta charset="utf-8"><title>Administrator</title><body style="font:16px system-ui;background:#07142f;color:#e8ecff;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:32rem;padding:2rem;text-align:center"><h1 style="font-size:1.25rem;margin:0 0 .75rem">Administrator portal is private</h1><p style="opacity:.75;line-height:1.6">'+escHtml(g.why||'Not available')+'</p></div>';
           res.writeHead(403,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(html);

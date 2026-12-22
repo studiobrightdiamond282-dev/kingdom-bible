@@ -2,7 +2,8 @@
 'use strict';
 /* Prove registration, password login, admin login, and Google login receive
    persistent 30-day cookies and authenticate /api/auth/me after service restarts.
-   Also cover the explicit password-session opt-out, logout revocation, and hashed-token-only storage. */
+   Also cover rolling renewal, legacy remember:false clients, logout revocation,
+   and hashed-token-only storage. */
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const fs=require('node:fs');
@@ -125,25 +126,65 @@ async function run(){
   const revokedRegistration=await request('/api/auth/me',{headers:{cookie:registrationCookie}});
   assert.equal(revokedRegistration.body.user,null,'registration logout revocation remains effective after restart');
 
-  const passwordLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({
+  const passwordLogin=await request('/api/auth/login',{method:'POST',headers:{'x-forwarded-proto':'https'},body:JSON.stringify({
     email:'session-persistence@example.invalid',password
   })});
   assert.equal(passwordLogin.response.status,200,passwordLogin.body.error);
   const passwordCookie=cookiePair(passwordLogin,'password login');
   assertPersistentCookie(passwordLogin,'password login');
+  assert.match(passwordLogin.cookie,/;\s*Secure(?:;|$)/i,'HTTPS reverse-proxy sign-in must mark the persistent cookie Secure');
   assertStoredHashedSession(passwordCookie,'password login');
   await assertMe(passwordCookie,'session-persistence@example.invalid','password session before restart');
   await restart();
   await assertMe(passwordCookie,'session-persistence@example.invalid','password session after restart');
 
-  const sessionOnlyLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({
+  /* A returning active session rolls forward when seven days or less remain. */
+  await stopServer();
+  const beforeRenewal=JSON.parse(fs.readFileSync(store,'utf8'));
+  const passwordToken=decodeURIComponent(passwordCookie.slice('kb_session='.length));
+  const passwordHash=crypto.createHash('sha256').update(passwordToken).digest('hex');
+  const activeSession=beforeRenewal.sessions.find(session=>session.tokenHash===passwordHash);
+  assert(activeSession,'password session must be persisted before renewal');
+  activeSession.persistent=true;
+  activeSession.expiresAt=Date.now()+6*86400000;
+  fs.writeFileSync(store,JSON.stringify(beforeRenewal,null,2));
+  startServer();await ready();
+  const renewed=await request('/api/auth/me',{headers:{cookie:passwordCookie}});
+  assert.equal(renewed.response.status,200,'an existing session must still authenticate on app refresh');
+  assert.equal(renewed.body.user?.email,'session-persistence@example.invalid');
+  assertPersistentCookie(renewed,'renewed active session');
+  let afterRenewal=JSON.parse(fs.readFileSync(store,'utf8'));
+  let renewedSession=afterRenewal.sessions.find(session=>session.tokenHash===passwordHash);
+  assert.equal(renewedSession.persistent,true,'active sessions remain persistent through renewal');
+  assert(renewedSession.expiresAt>Date.now()+29*86400000,'active sessions roll forward for another 30 days');
+
+  /* Upgrade a pre-fix browser-session token even when older clients still send
+     remember:false; the server must ignore that opt-out and persist the cookie. */
+  await stopServer();
+  const beforeLegacyUpgrade=JSON.parse(fs.readFileSync(store,'utf8'));
+  const legacySession=beforeLegacyUpgrade.sessions.find(session=>session.tokenHash===passwordHash);
+  legacySession.persistent=false;
+  legacySession.expiresAt=Date.now()+86400000;
+  fs.writeFileSync(store,JSON.stringify(beforeLegacyUpgrade,null,2));
+  startServer();await ready();
+  const upgraded=await request('/api/auth/me',{headers:{cookie:passwordCookie}});
+  assert.equal(upgraded.response.status,200,'a valid legacy session must authenticate on refresh');
+  assertPersistentCookie(upgraded,'upgraded legacy session');
+  afterRenewal=JSON.parse(fs.readFileSync(store,'utf8'));
+  renewedSession=afterRenewal.sessions.find(session=>session.tokenHash===passwordHash);
+  assert.equal(renewedSession.persistent,true,'legacy browser sessions are upgraded to persistent on refresh');
+  assert(renewedSession.expiresAt>Date.now()+29*86400000,'legacy sessions also renew for another 30 days');
+  assert(!fs.readFileSync(store,'utf8').includes(passwordToken),'session renewal still stores only the token hash');
+
+  /* A stale page can submit remember:false; the server deliberately ignores it. */
+  const legacyOptOutLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({
     email:'session-persistence@example.invalid',password,remember:false
   })});
-  assert.equal(sessionOnlyLogin.response.status,200,sessionOnlyLogin.body.error);
-  const sessionOnlyCookie=cookiePair(sessionOnlyLogin,'password login with remember disabled');
-  assert.doesNotMatch(sessionOnlyLogin.cookie,/;\s*(?:Expires|Max-Age)=/i,'explicitly opting out must keep a browser-session cookie');
-  assertStoredHashedSession(sessionOnlyCookie,'password login with remember disabled',false);
-  await assertMe(sessionOnlyCookie,'session-persistence@example.invalid','session-only password session');
+  assert.equal(legacyOptOutLogin.response.status,200,legacyOptOutLogin.body.error);
+  const legacyOptOutCookie=cookiePair(legacyOptOutLogin,'legacy password login request');
+  assertPersistentCookie(legacyOptOutLogin,'legacy password login request');
+  assertStoredHashedSession(legacyOptOutCookie,'legacy password login request',true);
+  await assertMe(legacyOptOutCookie,'session-persistence@example.invalid','legacy-client persistent password session');
 
   const adminLogin=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:adminEmail,password:adminPassword})});
   assert.equal(adminLogin.response.status,200,adminLogin.body.error);
@@ -181,7 +222,7 @@ async function run(){
   await restart();
   await assertMe(googleLoginCookie,googleEmail,'Google login session after restart');
 
-  console.log('✓ Registration, password, admin, and Google sessions persist for 30 days across restarts; opt-out and logout revocation still work');
+  console.log('✓ Registration, password, admin, and Google sessions persist across restarts, renew while active, and end on explicit logout');
 }
 run().catch(error=>{console.error(error.stack||error);if(childOutput)console.error(childOutput);process.exitCode=1}).finally(async()=>{
   await stopServer();

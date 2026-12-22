@@ -84,8 +84,8 @@ assert(/function validPaystackTransaction[\s\S]*amount>=Number\(tx\.amount\)\*10
 assert(serverPremiumSrc.includes("createHmac('sha512'")&&serverPremiumSrc.includes('timingSafeEqual(expected,supplied)'),'Paystack webhooks must verify the provider signature in constant time');
 /* The administrator portal is protected by an authenticated admin session.
    Both the HTML shell and every admin API must fail closed for non-admin users. */
-assert(/function adminGate\(req\)[\s\S]*?sessionRecord\(req\)[\s\S]*?s\.role!==?'admin'/.test(serverPremiumSrc),'admin access must require a session whose role is admin');
-assert(/p==='\/admin'/.test(serverPremiumSrc)&&/adminGate\(req\)/.test(serverPremiumSrc),'the /admin page itself must be gated so outsiders cannot load the login form');
+assert(/function adminGate\(req(?:,res)?\)[\s\S]*?sessionRecord\(req(?:,res)?\)[\s\S]*?s\.role!==?'admin'/.test(serverPremiumSrc),'admin access must require a session whose role is admin');
+assert(/p==='\/admin'/.test(serverPremiumSrc)&&/adminGate\(req(?:,res)?\)/.test(serverPremiumSrc),'the /admin page itself must be gated so outsiders cannot load the login form');
 assert(/p==='\/admin-portal\.html'/.test(serverPremiumSrc),'the direct authenticated admin-shell path must be gated too');
 assert(fs.readFileSync(path.join(pub,'admin.html'),'utf8').includes('https://kingdom-bible.onrender.com/?admin=1'),'the static admin page must link to the live, gated admin route');
 assert(fs.readFileSync(path.join(pub,'admin-portal.html'),'utf8').includes('id=\"adminApp\"'),'the Node admin route must retain its private portal shell');
@@ -161,7 +161,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.3.0','package.json version');
+assert.equal(pkg.version,'1.3.1','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 

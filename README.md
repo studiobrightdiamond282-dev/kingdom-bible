@@ -4,6 +4,19 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.1
+
+- **Stay signed in across refreshes.** Password, Google, registration, and administrator sessions
+  always receive an HTTP-only persistent cookie. Authenticated activity renews a session when
+  seven days or less remain; refreshes and service restarts preserve a still-valid session.
+  Sign-out revokes it immediately, while sessions that reach their 30-day expiry require sign-in.
+  The sign-in form no longer offers an easy-to-miss session-only checkbox. Passwords are never
+  stored in browser storage; only hashed session tokens are written server-side.
+- **Existing sessions upgrade on return.** A still-valid legacy session is renewed on `/api/auth/me`
+  and migrated to the persistent cookie, so an active account does not need to opt in again.
+- **Installed apps receive the fix.** Package, server, API, product-preview cache keys, and the
+  service-worker cache are bumped together so an installed PWA fetches the corrected sign-in flow.
+
 ## New in v1.3.0
 
 - **Presenter Console with separate Preview and On Air.** Stage Scripture or a sermon point, review it in the Preview pane, and publish it only with **Go live**. Hold pauses audience changes while the presenter prepares; paired-phone presentation controls respect the same live hold.
@@ -15,7 +28,7 @@ A premium, local-first Progressive Web App for Bible reading, Scripture study, p
 ## New in v1.2.18
 
 - **Verified sign-in reliably enters the app.** After email or Google credentials are accepted, the shell clears the gate and opens Home. If that handoff is missing, throws, or has no cached user, startup restores the server session instead of reporting a false credential failure.
-- **Installed apps receive the fix.** The app and service-worker cache versions are bumped. Regression tests exercise the real shell handler, successful Home navigation, and session-restore recovery. The 30-day default and `remember:false` session-only cookie behavior remain unchanged.
+- **Installed apps receive the fix.** The app and service-worker cache versions are bumped. Regression tests exercise the real shell handler, successful Home navigation, and session-restore recovery. At that release, the optional `remember:false` session-only cookie behavior remained; v1.3.1 removes that opt-out.
 
 ## New in v1.2.17
 
@@ -149,11 +162,10 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
   Google sign-up. Earnings appear under **Earnings & Wallet** in Profile: withdrawable balance,
   people invited, total earned, and a progress bar to the ₦1,000 minimum. Withdraw unlocks at
   ₦1,000 and is reviewed by an administrator.
-- **Password handling.** The sign-in form has show/hide and "Keep me signed in" enabled by
-  default; successful password sign-ins, registrations, and Google sign-ins persist for up to
-  30 days so readers do not have to sign in again after a browser restart. Turning the checkbox
-  off gives that password sign-in a browser-session cookie. The browser stores only the email
-  address — never the password.
+- **Password handling.** The sign-in form has show/hide and keeps every successful account
+  session persistent for 30 days, renewing it automatically while the reader remains active.
+  Password, Google, registration, and administrator sign-ins all use the same HTTP-only cookie;
+  explicit sign-out revokes it. The browser stores only the email address — never the password.
   Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
   is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
 - **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
@@ -444,7 +456,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.0","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.1","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -496,7 +508,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.3.0 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.1 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

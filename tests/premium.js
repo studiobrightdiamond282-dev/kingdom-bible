@@ -149,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.3.0');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.3.1');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.3.0',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.3.1',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -198,11 +198,16 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert.equal(hugeRes.body.error,'Payload too large','an oversized request must explain itself, not fail silently');
   assert.equal((await request('/api/account/profile',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({avatar:''})})).body.user.avatar,'','the photo must be removable');
 
-  /* ---- "keep me signed in" is a cookie lifetime decision, not stored plaintext ---- */
-  const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:true})});
-  assert(/Max-Age=/.test(keep.cookie)&&/Expires=/.test(keep.cookie),'remembering must promote the session to a 30-day persistent cookie');
-  const temp=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
-  assert(!/(?:Max-Age|Expires)=/.test(temp.cookie),'opting out must leave a session cookie that dies with the browser');
+  /* ---- every sign-in is persistent; stale clients cannot opt out ---- */
+  const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a'})});
+  assert(/Max-Age=2592000/.test(keep.cookie)&&/Expires=/.test(keep.cookie),'every password sign-in must receive a 30-day persistent cookie');
+  assert(/HttpOnly/.test(keep.cookie)&&/SameSite=Lax/.test(keep.cookie),'the persistent session cookie remains HttpOnly and SameSite=Lax');
+  const legacyOptOut=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
+  assert(/Max-Age=2592000/.test(legacyOptOut.cookie)&&/Expires=/.test(legacyOptOut.cookie),'a stale remember:false client must still receive a persistent cookie');
+  const premiumUi=fs.readFileSync(path.join(__dirname,'..','public','premium.js'),'utf8');
+  assert(!premiumUi.includes('authRemember'),'the sign-in UI must not offer an accidental session-only option');
+  assert(premiumUi.includes('remember:true'),'the current client must explicitly request persistent sessions for compatibility with older services');
+  assert(premiumUi.includes('Your session persists for 30 days and renews when seven days or less remain.')&&premiumUi.includes('Sign out from Profile to end it now.'),'the sign-in reminder must match the server renewal window and explicit sign-out path');
 
   /* ---- forgot password: no account enumeration, admin-issued single-use code ---- */
   const known=await request('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email:'a@example.com'})});
@@ -291,7 +296,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const icon192=await fetch(base+'/icons/icon-192.png');
   assert.equal(icon192.headers.get('content-type'),'image/png','the app icon must be a real PNG');
 
-  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, keep-me-signed-in, password recovery, update notification');
+  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, persistent sessions, password recovery, update notification');
 /* ---- admin can reset or delete an account ---- */
   {
     /* The portal previously had no way to remove the throwaway accounts created while
