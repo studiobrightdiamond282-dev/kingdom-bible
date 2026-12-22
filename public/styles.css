@@ -117,11 +117,6 @@ body.presentation-body.is-debug .presentation-status{display:block}
 /* presenter connect card (QR + service code + LAN address) */
 .connect-card{padding:20px;margin-top:18px;border-color:color-mix(in srgb,var(--gold),transparent 72%);
   background:linear-gradient(135deg,color-mix(in srgb,var(--gold),transparent 94%),var(--surface))}
-/* LIVE ministry hub doorway — the one-tap Livestreaming button. Gold-tinted so it
-   reads as the primary action on Ministry Mode when on the main (Vercel) site. */
-.live-hub-card{border-color:color-mix(in srgb,var(--gold),transparent 45%);
-  background:linear-gradient(135deg,color-mix(in srgb,var(--gold),transparent 88%),var(--surface));
-  box-shadow:0 14px 42px rgba(212,175,55,.14)}
 .connect-body{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start}
 .connect-body.no-qr{grid-template-columns:minmax(0,1fr)}
 .qr-wrap{display:flex;flex-direction:column;align-items:center;gap:7px;padding:10px;background:#fff;border-radius:14px;
@@ -152,6 +147,19 @@ body.presentation-body.is-debug .presentation-status{display:block}
 @media(max-width:720px){.connect-body{grid-template-columns:1fr;justify-items:center;text-align:center}
   .connect-info{width:100%}.code-row{justify-content:center}.url-row{flex-direction:column;align-items:stretch}
   .hub-actions{justify-content:center}}
+/* Recent Scripture presentations */
+.presentation-history{padding:20px;margin-top:18px}
+.presentation-history-list{display:flex;flex-direction:column;gap:8px}
+.presentation-history-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;border:1px solid var(--line);border-radius:11px;background:var(--surface2);color:var(--ink);text-align:left;cursor:pointer}
+.presentation-history-item:hover{border-color:var(--gold)}
+.presentation-history-item:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.presentation-history-reference{display:flex;flex-direction:column;gap:4px;min-width:0}
+.presentation-history-reference strong{font-size:14px;overflow-wrap:anywhere}
+.presentation-history-reference small{color:var(--muted);font-size:11px}
+.presentation-history-replay{color:var(--gold);font-size:11px;font-weight:700;white-space:nowrap}
+.presentation-history-empty{padding:18px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:12px;line-height:1.6}
+.presentation-history-empty p{margin:0}
+@media(max-width:580px){.presentation-history-item{align-items:flex-start;flex-direction:column;gap:8px}}
 /* multi-verse passages + capture hint */
 .presentation-verse{max-width:min(96vw,1900px);transform-origin:center center}
 /* fitText() may scale the whole block when a very long passage cannot fit at the

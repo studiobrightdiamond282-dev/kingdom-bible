@@ -139,15 +139,15 @@ function harness(api){
     assert(member.includes('data-buy="silver"'),'regular members retain the plan purchase button');
     const offline=planMarkup('user',false);
     assert.match(offline,/Checkout unavailable/,'member checkout still fails closed when Paystack is not configured');
-    let signedOut=0,landed=0;
+    let signedOut=0,authMode='';
     const switchButton={onclick:null};
-    const context={root:()=>({querySelector:selector=>selector==='#switchMemberAccount'?switchButton:null}),signOut:async()=>{signedOut++},landing:()=>{landed++}};
+    const context={root:()=>({querySelector:selector=>selector==='#switchMemberAccount'?switchButton:null}),signOut:async()=>{signedOut++;return true},auth:mode=>{authMode=mode}};
     vm.createContext(context);
     vm.runInContext(switchCode,context,{filename:'premium-admin-plan-switch.js'});
     context.bindAdminPlanNotice();
     await switchButton.onclick();
     assert.equal(signedOut,1,'switching from admin first signs out');
-    assert.equal(landed,1,'switching then opens the regular account sign-in screen');
+    assert.equal(authMode,'login','switching then opens the regular account sign-in screen');
   }
 
   // Simulate a request that never resolves until aborted by the real 30-second deadline.

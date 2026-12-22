@@ -7,8 +7,8 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.2.15';
-const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
+const APP_VERSION='1.2.16';
+const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
 let state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''};
 /* A fallback is required for older Android System WebView builds that do not
    implement structuredClone. DEFAULT contains only JSON-safe data. */
@@ -367,7 +367,7 @@ async function renderHome(){
     <div class="section-head"><div><h2>Today with God</h2><p>Personal activity only — never a measure of spiritual worth.</p></div></div>
     <div class="home-stats"><div class="card stat-card"><span class="stat-icon">♨</span><div><strong>${streak()}</strong><small>day reading streak</small></div></div><div class="card stat-card"><span class="stat-icon">▤</span><div><strong>${state.chaptersRead.length}</strong><small>chapters read</small></div></div><div class="card stat-card"><span class="stat-icon">♡</span><div><strong>${Object.keys(state.bookmarks).length}</strong><small>verses saved</small></div></div><div class="card stat-card"><span class="stat-icon">♧</span><div><strong>${state.prayers.length}</strong><small>prayer entries</small></div></div></div>
     <div class="section-head"><div><h2>Quick actions</h2><p>Scripture-centered tools, one tap away.</p></div></div><div class="quick-grid">${QUICK.map(q=>`<button class="quick-card" data-route="${q[0]}"><span>${q[1]}</span><strong>${q[2]}</strong></button>`).join('')}</div>
-    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.15" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.15" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
+    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.16" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.16" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
     <div class="section-head"><div><h2>Your next step</h2><p>A gentle rhythm for today.</p></div></div><div class="card" style="padding:20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="stat-icon">◇</div><div style="flex:1;min-width:220px"><strong>Memory verse · ${dv.ref}</strong><p style="margin:4px 0;color:var(--muted);font-size:12px">Read it aloud, hide key words, then recall it from memory.</p></div><button class="secondary-btn" id="memoryStart">Begin practice</button></div>
   </div>`;
   const resume=()=>{state.reader={...last};navigate('bible')};$('#resumeTop').onclick=resume;$('#resumeReading').onclick=resume;$('#homeUpgrade').onclick=()=>window.KingdomPremium?.open();const hw=$('#homeWhatsApp');if(hw)hw.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
@@ -506,8 +506,45 @@ async function renderMinistry(){setTitle('Ministry Mode','KINGDOM BIBLE');await 
     ministryNotice=ministryNotice||`${TR[selected]} Scripture data is unavailable. No other translation was substituted. Use Change Scripture to retry.`;
     cur={text:'',ref:'',translation:selected};
   }
-  state.ministry.current=cur;save();$('#main').innerHTML=`<div class="page"><section class="ministry-hero"><div class="eyebrow">PROFESSIONAL SCRIPTURE PRESENTATION</div><h1>Ministry Mode</h1><p>Present Scripture beautifully for services, sermons, Bible studies, projectors, OBS, and vMix browser sources.</p><div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:22px"><button class="primary-btn" id="openDisplay">↗ Open audience display</button><button class="secondary-btn" id="copyDisplay" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">Copy browser-source URL</button><button class="secondary-btn" id="openManual" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">ℹ User Manual</button></div></section>${window.KingdomVoice?window.KingdomVoice.cardHtml():''}${connectCardHtml()}<div class="ministry-grid"><section class="card control-card"><div class="section-head" style="margin:0 0 14px"><div><h2>Presenter control</h2><p>Live preview · updates audience display instantly</p></div><span class="pill">${hub().isLive(hubState)?'<span class="status-dot"></span> Live session':'<span class="status-dot off"></span> This computer only'}</span></div><div class="control-preview ${state.ministry.theme==='light'?'light':state.ministry.theme==='royal'?'royal':''}" id="controlPreview">${ministryNotice?`<div class="notice" role="status">${esc(ministryNotice)}</div>`:''}${cur.text?`<blockquote>“${esc(cur.text)}”</blockquote><cite>${esc(cur.ref)} · ${TR[cur.translation]}</cite>`:'<p role="status">No Scripture text is loaded. Use Change Scripture to retry.</p>'}<div class="church-label">${esc(state.ministry.church)}</div></div><div class="control-actions"><button class="secondary-btn" id="minPrev">← Previous</button><button class="primary-btn" id="minSearch">⌕ Change Scripture</button><button class="secondary-btn" id="minNext">Next →</button><button class="secondary-btn" id="minBlank">Blank screen</button></div><div class="form-grid" style="margin-top:16px"><div class="field"><label>Theme</label><select id="minTheme"><option value="royal">Royal Gold</option><option value="dark">Classic Black</option><option value="light">Minimal White</option><option value="sunset">Sunset</option><option value="noir">Noir</option><option value="transparent">Transparent (key)</option></select></div><div class="field"><label>Church / ministry name</label><input id="minChurch" value="${esc(state.ministry.church)}"></div></div></section><aside class="card service-panel"><div class="eyebrow">LIVE SERVICE</div><h2>${esc(state.ministry.sermon||'Sunday Service')}</h2><div class="timer" id="serviceTimer">00:00:00</div><div style="display:flex;gap:8px"><button class="secondary-btn small-btn" id="timerStart">Start timer</button><button class="secondary-btn small-btn" id="timerReset">Reset</button></div><div class="connection" style="margin-top:18px"><span class="status-dot${hub().isLive(hubState)?'':' off'}"></span><span>${hub().isLive(hubState)?'Audience display sync is ready':'Audience display syncs on this computer only'}</span></div><div class="section-head"><div><h2>Media quick start</h2></div></div><button class="secondary-btn" style="width:100%;margin-bottom:8px" id="guideVmix">How to use with vMix</button><button class="secondary-btn" style="width:100%" id="guideObs">How to use with OBS</button></aside></div></div>`;
-  $('#minTheme').value=state.ministry.theme;$('#openDisplay').onclick=()=>window.open(displayUrl(),'kingdomPresentation','width=1280,height=720');$('#copyDisplay').onclick=()=>copyText(displayUrl(),'Browser-source URL copied — paste it into vMix / OBS');$('#openManual').onclick=openManual;$('#minSearch').onclick=openMinistrySearch;$('#minPrev').onclick=()=>minStep(-1,true);$('#minNext').onclick=()=>minStep(1,true);$('#minBlank').onclick=()=>sendPresentation({...cur,blank:true});$('#minTheme').onchange=e=>{state.ministry.theme=e.target.value;save();sendPresentation(cur);renderMinistry()};$('#minChurch').onchange=e=>{state.ministry.church=e.target.value.trim()||'KINGDOM BIBLE';save();sendPresentation(cur)};$('#guideVmix').onclick=()=>openGuide('vMix');$('#guideObs').onclick=()=>openGuide('OBS');bindConnectCard();bindTimer();bindVoice();bindMinistryKeys()}
+  state.ministry.current=cur;save();$('#main').innerHTML=`<div class="page"><section class="ministry-hero"><div class="eyebrow">PROFESSIONAL SCRIPTURE PRESENTATION</div><h1>Ministry Mode</h1><p>Present Scripture beautifully for services, sermons, Bible studies, projectors, OBS, and vMix browser sources.</p><div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:22px"><button class="primary-btn" id="openDisplay">↗ Open audience display</button><button class="secondary-btn" id="copyDisplay" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">Copy browser-source URL</button><button class="secondary-btn" id="openManual" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">ℹ User Manual</button></div></section>${window.KingdomVoice?window.KingdomVoice.cardHtml():''}${connectCardHtml()}<div class="ministry-grid"><section class="card control-card"><div class="section-head" style="margin:0 0 14px"><div><h2>Presenter control</h2><p>Live preview · updates audience display instantly</p></div><span class="pill">${hub().isLive(hubState)?'<span class="status-dot"></span> Live session':'<span class="status-dot off"></span> This computer only'}</span></div><div class="control-preview ${state.ministry.theme==='light'?'light':state.ministry.theme==='royal'?'royal':''}" id="controlPreview">${ministryNotice?`<div class="notice" role="status">${esc(ministryNotice)}</div>`:''}${cur.text?`<blockquote>“${esc(cur.text)}”</blockquote><cite>${esc(cur.ref)} · ${TR[cur.translation]}</cite>`:'<p role="status">No Scripture text is loaded. Use Change Scripture to retry.</p>'}<div class="church-label">${esc(state.ministry.church)}</div></div><div class="control-actions"><button class="secondary-btn" id="minPrev">← Previous</button><button class="primary-btn" id="minSearch">⌕ Change Scripture</button><button class="secondary-btn" id="minNext">Next →</button><button class="secondary-btn" id="minBlank">Blank screen</button></div><div class="form-grid" style="margin-top:16px"><div class="field"><label>Theme</label><select id="minTheme"><option value="royal">Royal Gold</option><option value="dark">Classic Black</option><option value="light">Minimal White</option><option value="sunset">Sunset</option><option value="noir">Noir</option><option value="transparent">Transparent (key)</option></select></div><div class="field"><label>Church / ministry name</label><input id="minChurch" value="${esc(state.ministry.church)}"></div></div></section><aside class="card service-panel"><div class="eyebrow">LIVE SERVICE</div><h2>${esc(state.ministry.sermon||'Sunday Service')}</h2><div class="timer" id="serviceTimer">00:00:00</div><div style="display:flex;gap:8px"><button class="secondary-btn small-btn" id="timerStart">Start timer</button><button class="secondary-btn small-btn" id="timerReset">Reset</button></div><div class="connection" style="margin-top:18px"><span class="status-dot${hub().isLive(hubState)?'':' off'}"></span><span>${hub().isLive(hubState)?'Audience display sync is ready':'Audience display syncs on this computer only'}</span></div><div class="section-head"><div><h2>Media quick start</h2></div></div><button class="secondary-btn" style="width:100%;margin-bottom:8px" id="guideVmix">How to use with vMix</button><button class="secondary-btn" style="width:100%" id="guideObs">How to use with OBS</button></aside></div>${renderPresentationHistory()}</div>`;
+  $('#minTheme').value=state.ministry.theme;$('#openDisplay').onclick=()=>window.open(displayUrl(),'kingdomPresentation','width=1280,height=720');$('#copyDisplay').onclick=()=>copyText(displayUrl(),'Browser-source URL copied — paste it into vMix / OBS');$('#openManual').onclick=openManual;$('#minSearch').onclick=openMinistrySearch;$('#minPrev').onclick=()=>minStep(-1,true);$('#minNext').onclick=()=>minStep(1,true);$('#minBlank').onclick=()=>sendPresentation({...cur,blank:true});$('#minTheme').onchange=e=>{state.ministry.theme=e.target.value;save();sendPresentation(cur);renderMinistry()};$('#minChurch').onchange=e=>{state.ministry.church=e.target.value.trim()||'KINGDOM BIBLE';save();sendPresentation(cur)};$('#guideVmix').onclick=()=>openGuide('vMix');$('#guideObs').onclick=()=>openGuide('OBS');bindConnectCard();bindTimer();bindVoice();bindMinistryKeys();bindPresentationHistory()}
+/* Recent presentation references stay local to this browser, alongside reading
+   history. Keep only metadata; Scripture text is resolved again before replay. */
+const PRESENTATION_HISTORY_LIMIT=40;
+function recordPresentation(v){
+  const ref=String(v?.ref||'').trim(),translation=String(v?.translation||'').toLowerCase();
+  if(!ref||!v?.text||v.blank||!Object.prototype.hasOwnProperty.call(TR,translation))return;
+  const timestamp=Number(v.ts),entry={ref:ref.slice(0,120),translation,ts:Number.isFinite(timestamp)&&timestamp>0?timestamp:Date.now()};
+  const previous=Array.isArray(state.presentationHistory)?state.presentationHistory:[];
+  const history=[entry,...previous.filter(item=>!(String(item?.ref||'').toLowerCase()===entry.ref.toLowerCase()&&String(item?.translation||'').toLowerCase()===translation))];
+  history.sort((a,b)=>{const aTime=Number(a?.ts),bTime=Number(b?.ts);return(Number.isFinite(bTime)?bTime:0)-(Number.isFinite(aTime)?aTime:0)});
+  state.presentationHistory=history.slice(0,PRESENTATION_HISTORY_LIMIT);
+  saveQuiet();
+  refreshPresentationHistory();
+}
+function presentationDate(ts){const n=Number(ts);return Number.isFinite(n)&&n>0?new Date(n).toLocaleString():'Date unavailable'}
+function renderPresentationHistory(){
+  const items=(Array.isArray(state.presentationHistory)?state.presentationHistory:[])
+    .map((item,index)=>({item,index}))
+    .filter(entry=>entry.item&&typeof entry.item.ref==='string'&&Object.prototype.hasOwnProperty.call(TR,String(entry.item.translation||'').toLowerCase()));
+  return `<section class="card presentation-history" aria-labelledby="presentationHistoryTitle"><div class="section-head" style="margin:0 0 14px"><div><h2 id="presentationHistoryTitle">Recent presentations</h2><p>Bible references sent to the audience display</p></div>${items.length?'<button class="secondary-btn small-btn" type="button" id="clearPresentationHistory">Clear history</button>':''}</div>${items.length?`<div class="presentation-history-list">${items.map(({item,index})=>`<button class="presentation-history-item" type="button" data-presentation-history="${index}"><span class="presentation-history-reference"><strong>${esc(item.ref)}</strong><small>${esc(TR[String(item.translation).toLowerCase()])} · ${esc(presentationDate(item.ts))}</small></span><span class="presentation-history-replay">Present again <span aria-hidden="true">↗</span></span></button>`).join('')}</div>`:'<div class="presentation-history-empty"><p>No presentations yet. Scripture you send from Ministry Mode will appear here.</p></div>'}</section>`;
+}
+function refreshPresentationHistory(){const card=$('.presentation-history');if(card){card.outerHTML=renderPresentationHistory();bindPresentationHistory()}}
+function bindPresentationHistory(){
+  $$('[data-presentation-history]').forEach(button=>button.onclick=async()=>{
+    const item=state.presentationHistory[Number(button.dataset.presentationHistory)];if(!item)return;
+    const ref=String(item.ref||'').trim(),translation=String(item.translation||'').toLowerCase();
+    if(!ref||!Object.prototype.hasOwnProperty.call(TR,translation)){toast('This history entry is not a valid Bible reference.','error');return}
+    let passage;try{passage=await getPassage(ref,translation)}catch(error){toast(error.message||`Could not load ${TR[translation]} Scripture data.`,'error');return}
+    if(!passage||!passage.text){toast(`${ref} is not available in ${TR[translation]}.`,'error');return}
+    state.ministry.current=passage;saveQuiet();
+    const result=await sendPresentation(passage);
+    if(!result||result.ok!==true){toast(result&&result.error||'Could not send the passage to the display.','error');return}
+    updateMinistryPreview(passage);toast(`${passage.ref} is live`,'success');
+  });
+  const clear=$('#clearPresentationHistory');
+  if(clear)clear.onclick=()=>{state.presentationHistory=[];saveQuiet();refreshPresentationHistory();toast('Presentation history cleared','success')};
+}
 /* Repaint only the presenter preview — Voice Mode fires many updates per
    minute and a full re-render would flicker and tear down the mic UI. */
 function updateMinistryPreview(v){
@@ -642,6 +679,7 @@ async function sendPresentation(v){const payload={...v,theme:state.ministry.them
     if(out&&out.ok===true)hubDelivered=true;
     else hubError=out&&out.error||'Could not reach the ministry hub';
   }
+  if(localDelivered||hubDelivered)recordPresentation(payload);
   if(hubError)return{ok:false,error:hubError};
   if(!hubDelivered&&!localDelivered)return{ok:false,error:'Could not send to the display'};
   return{ok:true,presentation:payload};
@@ -788,22 +826,6 @@ function openLiveHub(ev){
   window.open(url,'_blank','noopener');
   toast('Opening the Render ministry hub in a new tab. If it is waking up, wait briefly and reload.');
 }
-function liveHubCardHtml(){
-  const url=liveHubLink();
-  return `<section class="card connect-card live-hub-card">
-  <div class="section-head" style="margin:0 0 14px">
-    <div><h2>Live Ministry Hub</h2><p>Render service for phone pairing and live Bible presentation</p></div>
-    <span class="pill">Render hub</span>
-  </div>
-  <div class="connect-body"><div class="connect-info" style="width:100%">
-    <p class="hub-lead">This static reader cannot create a service code. Open the Render hub before starting the presentation, then use the QR and display URL from that same hub.</p>
-    <div class="hub-actions">
-      <a class="primary-btn small-btn" href="${esc(url)}" target="_blank" rel="noopener" id="openLiveHub">Open Live Ministry Hub</a>
-      <button class="secondary-btn small-btn" id="copyLiveHub">Copy live link</button>
-    </div>
-    <p class="hint">If Render is waking up, wait briefly and reload the new tab; this reader remains available.</p>
-  </div></div></section>`;
-}
 /* presenter-facing connection card: code + QR + LAN address
    Three honest states. The old version rendered a green "Live" pill, a dashed
    "------" code and a blank white QR box whenever the hub was missing, which is
@@ -831,7 +853,7 @@ function connectCardHtml(){
       <p class="hint" id="netHint">${esc(d.hint||'')} The QR code, phone remote, vMix and OBS use the live hub that starts the session.</p>
     </div>
   </div></section>`;
-    return `${liveHubCardHtml()}${offlineCard}`;
+    return offlineCard;
   }
   const port=(netInfo&&netInfo.port)||HUB_PORT;
   const origin=phoneOrigin();
@@ -862,8 +884,6 @@ function connectCardHtml(){
 function bindConnectCard(){
   const goLive=$('#openLiveHub');
   if(goLive)goLive.onclick=openLiveHub;
-  const liveBtn=$('#copyLiveHub');
-  if(liveBtn)liveBtn.onclick=()=>copyText(liveHubLink(),'Live ministry link copied');
   const retry=$('#hubRetry');
   if(retry)retry.onclick=async()=>{
     retry.disabled=true;retry.textContent='Checking…';
@@ -1004,7 +1024,7 @@ function renderProfile(){setTitle('Profile & Settings');const saved=Object.keys(
      it. It used to exist only inside the plan modal, which is one extra tap away
      and easy to miss entirely. */
   const so=$('#profileSignOut');
-  if(so)so.onclick=async()=>{so.disabled=true;try{await window.KingdomPremium?.signOut?.();toast('Signed out','success')}finally{so.disabled=false}};const pw2=$('#profileWhatsApp');if(pw2)pw2.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
+  if(so)so.onclick=async()=>{so.disabled=true;try{if(await window.KingdomPremium?.signOut?.())toast('Signed out','success')}finally{so.disabled=false}};const pw2=$('#profileWhatsApp');if(pw2)pw2.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
   const cr=$('#copyProfileReferral');if(cr)cr.onclick=async()=>{const i=$('#profileReferral');i.select();try{await navigator.clipboard.writeText(refLink)}catch{document.execCommand&&document.execCommand('copy')}toast('Referral link copied','success')};
   const sa=$('#shareApp');if(sa)sa.onclick=()=>window.KingdomPremium?.shareApp?.();
   const rm=$('#removeAvatar');if(rm)rm.onclick=async()=>{state.profile.avatar='';save();if(acct.signedIn){try{await window.KingdomPremium.saveProfile(state.profile.name,'');applyAccount(window.KingdomPremium.user)}catch(e){toast(e.message,'error')}}else renderProfile();toast('Profile photo removed','success')};

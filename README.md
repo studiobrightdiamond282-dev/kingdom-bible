@@ -4,6 +4,12 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.16
+
+- **One Ministry connection panel.** The static/offline Ministry view combines hub status, local startup guidance, and the live-hub link in one card instead of repeating the same doorway twice.
+- **Bible presentation history.** Ministry Mode keeps the 40 most recent distinct Scripture references on this device, with translation and time, and can verify and re-send an entry. History is separate from Search history and can be cleared.
+- **Persistent sign-in by default.** Every new registration and successful email/password, Google, or admin sign-in receives a secure, revocable 30-day cookie that survives refreshes and browser restarts. Sign out clears the cookie and revokes the server-side session; passwords are never saved in the browser.
+
 ## New in v1.2.15
 
 - **Seven 66-book public-domain / CC0 English editions.** The reader, compare view, search, ministry remote, and Voice Mode include KJV, ASV, WEB, Berean Standard Bible (BSB), Darby (DBY), Young's Literal Translation (YLT), and Geneva (GNV). Geneva keeps its original 1599 spelling and native verse counts, which differ from KJV numbering in some passages. Source-side missing verse entries are audited and visibly marked rather than filled from another edition; see `data/raw/translations/SOURCES.md` and `tests/translations.js`.
@@ -119,8 +125,9 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
   Google sign-up. Earnings appear under **Earnings & Wallet** in Profile: withdrawable balance,
   people invited, total earned, and a progress bar to the ₦1,000 minimum. Withdraw unlocks at
   ₦1,000 and is reviewed by an administrator.
-- **Password handling.** The sign-in form has show/hide and "Keep me signed in", which asks the
-  server for a 30-day cookie. The browser stores only the email address — never the password.
+- **Password handling.** The sign-in form has show/hide. Sign-ins receive a revocable 30-day
+  cookie that persists across refreshes and browser restarts; the browser stores only the email
+  address — never the password.
   Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
   is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
 - **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
@@ -411,7 +418,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.15","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.16","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -463,7 +470,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.15 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.16 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

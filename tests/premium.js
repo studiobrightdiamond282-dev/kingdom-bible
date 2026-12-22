@@ -8,8 +8,7 @@ const port=4199,store=path.join(os.tmpdir(),'kingdom-bible-premium-'+process.pid
 const child=spawn(process.execPath,['server.js'],{cwd:path.join(__dirname,'..'),env:{...process.env,PORT:String(port),NODE_ENV:'test',ADMIN_PASSWORD:'test-admin-password',PREMIUM_STORE_PATH:store,PAYSTACK_PUBLIC_KEY:'',PAYSTACK_SECRET_KEY:'',EMAIL_API_KEY:'',EMAIL_KEY:'',EMAIL_FROM:'',AI_API_KEY:''},stdio:['ignore','pipe','pipe']});
 const base='http://127.0.0.1:'+port;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-/* The full Set-Cookie header is kept, not just the first `;` segment: the "keep me signed
-   in" behaviour lives in the Max-Age attribute, which a name=value split would discard. */
+/* Keep the full Set-Cookie header so persistent-session expiry attributes can be checked. */
 async function request(p,o={}){const r=await fetch(base+p,{...o,headers:{'content-type':'application/json',...(o.headers||{})}});const body=await r.json().catch(()=>({}));const raw=r.headers.getSetCookie?r.headers.getSetCookie():[r.headers.get('set-cookie')];return{r,body,cookie:raw[0]||'',session:(String(raw[0]||'').match(/kb_session=[^;]+/)||[''])[0]}}
 async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/health');if(x.ok)return}catch{}await wait(50)}throw Error('premium test server did not start')}
 (async()=>{try{
@@ -149,9 +148,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.15');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.16');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.15',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.16',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -198,11 +197,13 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert.equal(hugeRes.body.error,'Payload too large','an oversized request must explain itself, not fail silently');
   assert.equal((await request('/api/account/profile',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({avatar:''})})).body.user.avatar,'','the photo must be removable');
 
-  /* ---- "keep me signed in" is a cookie lifetime decision, not stored plaintext ---- */
-  const keep=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:true})});
-  assert(/Max-Age=/.test(keep.cookie),'remembering must promote the session to a 30-day cookie');
-  const temp=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
-  assert(!/Max-Age=/.test(temp.cookie),'opting out must leave a session cookie that dies with the browser');
+  /* ---- every successful sign-in persists by default; passwords never do ---- */
+  const persistent=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a'})});
+  assert.equal(persistent.r.status,200);
+  assert(/Max-Age=2592000/.test(persistent.cookie),'sign-in must survive refreshes and browser restarts for 30 days');
+  assert(/Expires=/.test(persistent.cookie),'persistent sign-in must carry an explicit expiry');
+  const legacyOptOut=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
+  assert(/Max-Age=2592000/.test(legacyOptOut.cookie),'a legacy remember=false flag must not silently sign the user out on browser close');
 
   /* ---- forgot password: no account enumeration, admin-issued single-use code ---- */
   const known=await request('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email:'a@example.com'})});
@@ -276,6 +277,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert(appjs.includes('updatefound'),'the client must watch for a waiting service worker');
   assert(appjs.includes('applyUpdate'),'the client must offer an update action');
   const premiumjsText=await (await fetch(base+'/premium.js')).text();
+  assert(premiumjsText.includes('Signed in on this device for 30 days.')&&!premiumjsText.includes('authRemember'),'the sign-in screen explains that persistent sessions are automatic, not an optional checkbox');
   assert(!/23481344338808/.test(appjs+premiumjsText),'no bundle may hardcode the old wrong number');
   assert(premiumjsText.includes('forgotLink')||premiumjsText.includes('function forgot'),'the sign-in screen must offer password recovery');
   assert(appjs.includes("onPasswordReset=msg=>{toast(msg||'Password updated")&&appjs.includes("openAuth('login')"),'successful recovery must take the user back to sign-in with the remembered email');
@@ -291,7 +293,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const icon192=await fetch(base+'/icons/icon-192.png');
   assert.equal(icon192.headers.get('content-type'),'image/png','the app icon must be a real PNG');
 
-  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, keep-me-signed-in, password recovery, update notification');
+  console.log('✓ premium trial, referral wallet, admin grant, legal routes, support number, profile photo, persistent sign-in, password recovery, update notification');
 /* ---- admin can reset or delete an account ---- */
   {
     /* The portal previously had no way to remove the throwaway accounts created while
