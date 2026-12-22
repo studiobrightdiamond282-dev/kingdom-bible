@@ -14,7 +14,7 @@ The included local-first build stores personal profile settings, prayers, bookma
 
 ## Copyright
 
-KJV, ASV, and WEB are included as public-domain editions subject to applicable jurisdiction. Cross-reference data is used under CC BY 4.0 and should be attributed to CrossReferences.org / Treasury of Scripture Knowledge. Commercial copyrighted Bible translations and audio must not be added without written permission or a valid provider license.
+KJV, ASV, WEB, Darby, Young's Literal Translation, and Geneva are included as public-domain editions subject to applicable jurisdiction. The Berean Standard Bible is distributed under its CC0 / public-domain dedication. Pinned source and license notices are retained in `data/raw/translations/SOURCES.md`. Cross-reference data is used under CC BY 4.0 and should be attributed to CrossReferences.org / Treasury of Scripture Knowledge. Commercial copyrighted Bible translations and audio must not be added without written permission or a valid provider license.
 
 ## Community and child safety
 

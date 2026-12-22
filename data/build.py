@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Kingdom Bible — data build pipeline.
 Converts raw public-domain sources into the app's unified data format."""
-import json, os, re, sys
+import gzip, json, os, re, sys
 from collections import OrderedDict
 
 RAW = os.path.join(os.path.dirname(__file__), 'raw')
 OUT = os.path.join(os.path.dirname(__file__))
+PUBLIC = os.path.join(os.path.dirname(__file__), '..', 'public', 'data')
 
 # Canonical book order (names exactly per product spec)
 BOOKS = [
@@ -75,22 +76,158 @@ def convert_thiago(fname):
 
 def convert_web():
     books=[]
-    for f in WEB_FILES:
-        d = json.load(open(os.path.join(RAW,'web',f+'.json'), encoding='utf-8'))
+    if len(WEB_FILES) != len(BOOKS):
+        raise ValueError(f'web: expected {len(BOOKS)} book files, found {len(WEB_FILES)}')
+    for bi, filename in enumerate(WEB_FILES):
+        source_path = os.path.join(RAW, 'web', filename + '.json')
+        with open(source_path, encoding='utf-8') as f:
+            source = json.load(f)
+        if not isinstance(source, dict):
+            raise ValueError(f'web: {filename} chapter data is not an object')
+        chapter_numbers = {}
+        for raw_chapter, raw_verses in source.items():
+            try:
+                chapter_number = int(raw_chapter)
+            except (TypeError, ValueError):
+                raise ValueError(f'web: non-numeric chapter in {filename}: {raw_chapter}')
+            if chapter_number < 1 or chapter_number in chapter_numbers or not isinstance(raw_verses, dict) or not raw_verses:
+                raise ValueError(f'web: invalid/duplicate chapter {raw_chapter} in {filename}')
+            chapter_numbers[chapter_number] = raw_verses
+        if set(chapter_numbers) != set(range(1, len(chapter_numbers) + 1)):
+            raise ValueError(f'web: {filename} has missing or non-sequential chapters')
         chapters=[]
-        for ck in sorted(d.keys(), key=lambda x:int(x)):
-            verses = d[ck]
-            arr=[]
-            for vk in sorted(verses.keys(), key=lambda x:int(x)):
-                arr.append(norm_ws(verses[vk]))
-            chapters.append(arr)
+        for chapter_number in range(1, len(chapter_numbers) + 1):
+            verses = chapter_numbers[chapter_number]
+            indexed = {}
+            for raw_verse, text in verses.items():
+                try:
+                    verse_number = int(raw_verse)
+                except (TypeError, ValueError):
+                    raise ValueError(f'web: non-numeric verse in {filename} {chapter_number}: {raw_verse}')
+                if verse_number < 1 or verse_number in indexed or not isinstance(text, str):
+                    raise ValueError(f'web: invalid/duplicate verse in {filename} {chapter_number}: {raw_verse}')
+                indexed[verse_number] = norm_ws(text)
+            if not indexed or set(indexed) != set(range(1, max(indexed) + 1)):
+                raise ValueError(f'web: {filename} {chapter_number} has missing numbered verse records')
+            chapters.append([indexed[number] for number in range(1, max(indexed) + 1)])
         books.append(chapters)
     return books
 
+def source_book_name(name):
+    """Normalize common Scrollmapper names (Roman numerals, Revelation of John)."""
+    name = norm_ws(str(name)).replace('.', '')
+    name = re.sub(r'\s+of John$', '', name, flags=re.IGNORECASE)
+    words = name.split()
+    if words and words[0].upper() in {'I', 'II', 'III'}:
+        words[0] = {'I': '1', 'II': '2', 'III': '3'}[words[0].upper()]
+    return ' '.join(words).casefold()
+
+def convert_scrollmapper(key, expected_chapters):
+    """Convert a pinned, per-verse JSON source into the app's ordered arrays."""
+    src_path = os.path.join(RAW, 'translations', key + '.json.gz')
+    with gzip.open(src_path, 'rt', encoding='utf-8') as f:
+        source = json.load(f)
+    source_books = source.get('books') if isinstance(source, dict) else None
+    if not isinstance(source_books, list) or len(source_books) != len(BOOKS):
+        raise ValueError(f'{key}: expected {len(BOOKS)} books in {src_path}')
+
+    converted = []
+    for bi, ((expected_name, *_), source_book) in enumerate(zip(BOOKS, source_books)):
+        if source_book_name(source_book.get('name')) != source_book_name(expected_name):
+            raise ValueError(f'{key}: book order/name mismatch at {bi}: {source_book.get("name")} != {expected_name}')
+        chapters = source_book.get('chapters')
+        if not isinstance(chapters, list) or len(chapters) != expected_chapters[bi]:
+            raise ValueError(f'{key}: {expected_name} has {len(chapters or [])} chapters; expected {expected_chapters[bi]}')
+        converted_chapters = []
+        for ci, chapter in enumerate(chapters):
+            source_verses = chapter.get('verses') if isinstance(chapter, dict) else None
+            if not isinstance(source_verses, list) or not source_verses:
+                raise ValueError(f'{key}: {expected_name} {ci + 1} has no verse data')
+            indexed = {}
+            for fallback_n, verse in enumerate(source_verses, 1):
+                if not isinstance(verse, dict) or not isinstance(verse.get('text'), str):
+                    raise ValueError(f'{key}: malformed verse in {expected_name} {ci + 1}')
+                try:
+                    number = int(verse.get('verse', fallback_n))
+                except (TypeError, ValueError):
+                    raise ValueError(f'{key}: non-numeric verse number in {expected_name} {ci + 1}')
+                if number < 1 or number > 300 or number in indexed:
+                    raise ValueError(f'{key}: invalid/duplicate verse {number} in {expected_name} {ci + 1}')
+                text = norm_ws(verse['text'])
+                if key == 'dby':
+                    # The pinned JSON strips a separator before every standalone God/Godhead token.
+                    text = re.sub(r'(?<=[a-z])(?=God(?:head)?\b)', ' ', text)
+                indexed[number] = text
+            converted_chapters.append([''] * max(indexed))
+            for number, text in indexed.items():
+                converted_chapters[-1][number - 1] = text
+        converted.append(converted_chapters)
+    return converted
+
+def convert_geneva_text(expected_chapters):
+    """Convert a pinned 1599 Geneva plain-text source with native verse counts."""
+    src_path = os.path.join(RAW, 'translations', 'gnv.txt.gz')
+    by_name = {source_book_name(name): bi for bi, (name, *_rest) in enumerate(BOOKS)}
+    by_name[source_book_name('Psalm')] = 18
+    by_name[source_book_name('Song of Songs')] = 21
+    rows = [[{} for _ in range(count)] for count in expected_chapters]
+    with gzip.open(src_path, 'rt', encoding='utf-8-sig') as f:
+        for line_number, raw_line in enumerate(f, 1):
+            line = raw_line.rstrip('\r\n')
+            if not line.strip() or line in {'GENEVA', '1599 Geneva Bible'}:
+                continue
+            match = re.match(r'^(.+?)\s+(\d+):(\d+)\t(.+)$', line)
+            if not match:
+                raise ValueError(f'gnv: malformed source line {line_number}')
+            source_name, chapter_text, verse_text, text = match.groups()
+            bi = by_name.get(source_book_name(source_name))
+            if bi is None:
+                raise ValueError(f'gnv: unknown book on source line {line_number}: {source_name}')
+            chapter, verse = int(chapter_text), int(verse_text)
+            if chapter < 1 or chapter > expected_chapters[bi] or verse < 1 or verse > 300:
+                raise ValueError(f'gnv: invalid reference on source line {line_number}: {source_name} {chapter}:{verse}')
+            text = norm_ws(text)
+            if not text:
+                raise ValueError(f'gnv: empty verse on source line {line_number}: {source_name} {chapter}:{verse}')
+            chapter_rows = rows[bi][chapter - 1]
+            if verse in chapter_rows:
+                raise ValueError(f'gnv: duplicate reference on source line {line_number}: {source_name} {chapter}:{verse}')
+            chapter_rows[verse] = text
+
+    converted = []
+    for bi, chapters in enumerate(rows):
+        converted_chapters = []
+        for ci, verses in enumerate(chapters):
+            if not verses:
+                raise ValueError(f'gnv: {BOOKS[bi][0]} {ci + 1} has no verse data')
+            expected_numbers = set(range(1, max(verses) + 1))
+            if set(verses) != expected_numbers:
+                missing = sorted(expected_numbers - set(verses))
+                raise ValueError(f'gnv: {BOOKS[bi][0]} {ci + 1} has missing numbered verses: {missing}')
+            converted_chapters.append([verses[number] for number in range(1, max(verses) + 1)])
+        converted.append(converted_chapters)
+    return converted
+
 def write_bible(key, books, name, license_note):
+    if len(books) != len(BOOKS):
+        raise ValueError(f'{key}: expected {len(BOOKS)} books, found {len(books)}')
     doc = {"key":key,"name":name,"license":license_note,"books":books}
-    with open(os.path.join(OUT, f'bible_{key}.json'),'w',encoding='utf-8') as f:
-        json.dump(doc,f,ensure_ascii=False,separators=(',',':'))
+    serialized = json.dumps(doc,ensure_ascii=False,separators=(',',':'))
+    for root in (OUT, PUBLIC):
+        os.makedirs(root, exist_ok=True)
+        with open(os.path.join(root, f'bible_{key}.json'),'w',encoding='utf-8') as f:
+            f.write(serialized)
+
+    bible_dir = os.path.join(PUBLIC, 'bibles', key)
+    os.makedirs(bible_dir, exist_ok=True)
+    meta = {"key":key,"name":name,"license":license_note,"bookCount":len(books)}
+    with open(os.path.join(bible_dir, 'meta.json'),'w',encoding='utf-8') as f:
+        json.dump(meta,f,ensure_ascii=False,separators=(',',':'))
+    for bi, chapters in enumerate(books):
+        book_doc = {"translation":key,"book":bi,"name":BOOKS[bi][0],"chapters":chapters}
+        with open(os.path.join(bible_dir, f'{bi}.json'),'w',encoding='utf-8') as f:
+            json.dump(book_doc,f,ensure_ascii=False,separators=(',',':'))
+
     total_v = sum(len(c) for b in books for c in b)
     total_c = sum(len(b) for b in books)
     print(key, name, 'chapters', total_c, 'verses', total_v)
@@ -175,8 +312,11 @@ if __name__=='__main__':
     kjv_books = convert_thiago('en_kjv.json')
     for i,b in enumerate(meta):
         b['chapters'] = len(kjv_books[i])
-    with open(os.path.join(OUT,'books.json'),'w',encoding='utf-8') as f:
-        json.dump({"books":meta},f,ensure_ascii=False,separators=(',',':'))
+    books_doc = json.dumps({"books":meta},ensure_ascii=False,separators=(',',':'))
+    for root in (OUT, PUBLIC):
+        os.makedirs(root, exist_ok=True)
+        with open(os.path.join(root,'books.json'),'w',encoding='utf-8') as f:
+            f.write(books_doc)
     print('books.json written,', sum(b['chapters'] for b in meta), 'chapters')
     write_bible('kjv', kjv_books, 'King James Version', 'Public Domain (1611, Cambridge tradition)')
     asv_books = convert_thiago('en_asv.json')
@@ -192,4 +332,15 @@ if __name__=='__main__':
                 asv_books[bi][ch-1].insert(verse-1, '')
     write_bible('asv', asv_books, 'American Standard Version', 'Public Domain (1901)')
     write_bible('web', convert_web(), 'World English Bible', 'Public Domain / CC0 (modern English)')
+
+    chapter_counts = [len(book) for book in kjv_books]
+    public_sources = [
+        ('bsb', 'Berean Standard Bible', 'CC0 1.0 / public-domain dedication (2023)'),
+        ('dby', 'Darby Bible', 'Public Domain (1889 translation)'),
+        ('ylt', "Young's Literal Translation", 'Public Domain (1898)'),
+        ('gnv', 'Geneva Bible (1599)', 'Public Domain'),
+    ]
+    for key, name, license_note in public_sources:
+        converted = convert_geneva_text(chapter_counts) if key == 'gnv' else convert_scrollmapper(key, chapter_counts)
+        write_bible(key, converted, name, license_note)
     build_xrefs()
