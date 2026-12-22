@@ -49,20 +49,20 @@ const fitText=eval('('+fn[0].replace(/^function fitText/,'function')+')');
 
 /* Build a stage + verse box whose cite/brand heights fitText actually reads, so the
  * budget it computes internally is the budget the assertions check against. */
-function scene({height,padding,citeH=34,chars,maxWidth,cssFont}){
+function scene({height,padding,citeH=34,chars,maxWidth,cssFont,bodyH=0}){
   const brand={offsetHeight:16};
   const stage={clientHeight:height,__pad:padding+'px',querySelector:s=>s==='.presentation-brand'?brand:null};
   const quote=mockQuote(chars,maxWidth,1.35,cssFont);
   const cite={offsetHeight:citeH};
   const box={style:{},querySelector:s=>s==='blockquote'?quote:s==='cite'?cite:null};
   /* the rendered height of the whole block (quote + citation), pre-transform */
-  Object.defineProperty(box,'scrollHeight',{get:()=>quote.scrollHeight+citeH});
+  Object.defineProperty(box,'scrollHeight',{get:()=>quote.scrollHeight+citeH+bodyH});
   /* mirror of fitText's internal budget, kept in one place so the two never drift */
   const budget=Math.max(80,height-(padding*2)-citeH-brand.offsetHeight-(height*0.06));
   /* what the audience actually sees: the block height after any scale transform */
   Object.defineProperty(box,'rendered',{get(){
     const k=parseFloat((box.style.transform||'').match(/scale\(([\d.]+)\)/)?.[1]||1);
-    return (quote.scrollHeight+citeH)*k;
+    return (quote.scrollHeight+citeH+bodyH)*k;
   }});
   return{stage,box,quote,budget};
 }
@@ -145,6 +145,15 @@ const john10Chars=bible.books[42][9].join(' ').length;
   const px=fitText(s.box,s.stage,132,20);
   ok('never shrinks below the 20px floor',px>=20,px+'px');
   ok('terminates on absurd input',typeof px==='number'&&isFinite(px),String(px));
+}
+
+/* Sermon slides include a title and a separate body paragraph: fitText must budget
+   the complete block, not merely the title's blockquote. */
+{
+  const s=scene({height:720,padding:63,citeH:24,chars:35,maxWidth:1000,cssFont:44,bodyH:1450});
+  fitText(s.box,s.stage,56,14);
+  ok('sermon slide title and body are kept inside the capture frame',s.box.rendered<=s.budget,
+    Math.round(s.box.rendered)+'px vs '+Math.round(s.budget)+'px');
 }
 
 /* A blanked screen must not be "fitted" into something visible. */

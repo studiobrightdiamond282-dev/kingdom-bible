@@ -4,6 +4,49 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.1
+
+- **Stay signed in across refreshes.** Password, Google, registration, and administrator sessions
+  always receive an HTTP-only persistent cookie. Authenticated activity renews a session when
+  seven days or less remain; refreshes and service restarts preserve a still-valid session.
+  Sign-out revokes it immediately, while sessions that reach their 30-day expiry require sign-in.
+  The sign-in form no longer offers an easy-to-miss session-only checkbox. Passwords are never
+  stored in browser storage; only hashed session tokens are written server-side.
+- **Existing sessions upgrade on return.** A still-valid legacy session is renewed on `/api/auth/me`
+  and migrated to the persistent cookie, so an active account does not need to opt in again.
+- **Installed apps receive the fix.** Package, server, API, product-preview cache keys, and the
+  service-worker cache are bumped together so an installed PWA fetches the corrected sign-in flow.
+
+## New in v1.3.0
+
+- **Presenter Console with separate Preview and On Air.** Stage Scripture or a sermon point, review it in the Preview pane, and publish it only with **Go live**. Hold pauses audience changes while the presenter prepares; paired-phone presentation controls respect the same live hold.
+- **Local service queue and recent history.** Queue mixed Scripture passages and sermon slides, promote the next queued item, and restore recent live items. Queue, history, and sermon deck remain on this browser; they are not cloud-synced.
+- **Sermon-point deck and outline import.** Create title/body slides with an optional validated Scripture reference. Import plain text, Markdown, or JSON outlines up to 100 KB; PowerPoint, PDF, Word, and image parsing are not supported. Files are read locally and never uploaded.
+- **Voice Preacher follow modes.** Off keeps transcript only, Suggest stages detected references for review, and Auto sends them live. Browser speech recognition and local Bible data are used; no paid AI API is involved.
+- **Installed clients receive the release.** The app, server, API metadata, and service-worker cache versions are aligned, and the presenter state module is included in the offline shell.
+
+## New in v1.2.18
+
+- **Verified sign-in reliably enters the app.** After email or Google credentials are accepted, the shell clears the gate and opens Home. If that handoff is missing, throws, or has no cached user, startup restores the server session instead of reporting a false credential failure.
+- **Installed apps receive the fix.** The app and service-worker cache versions are bumped. Regression tests exercise the real shell handler, successful Home navigation, and session-restore recovery. At that release, the optional `remember:false` session-only cookie behavior remained; v1.3.1 removes that opt-out.
+
+## New in v1.2.17
+
+- **Successful sign-ins persist across methods.** Registration, password sign-in by default, Google,
+  and administrator sign-in receive a 30-day persistent cookie aligned to the server-session expiry.
+  Password users can opt out; explicit sign-out still clears and revokes the session.
+- **An account-service outage is not treated as a sign-out.** Returning readers stay on a clear
+  connection/retry screen until the server confirms that no session exists.
+- **PWA clients receive the update.** The service-worker cache version is bumped with the app so
+  installed clients reload the fixed sign-in flow and session handling.
+
+## New in v1.2.16
+
+- **Google sign-in shows its verification state.** After Google's account chooser returns, the form announces that the server is verifying the credential, prevents duplicate callbacks, and restores a clear retry path on failure. A verified account that cannot be handed back to the app is no longer a silent return to the same form.
+- **Startup avoids a false sign-in flash.** Returning users see an accessible account-check screen until the server confirms their session; the sign-in gate appears only after the server confirms the session is signed out. Reader routes remain blocked throughout verification.
+- **Sign-out is single-flight.** Repeated Profile taps share one server logout, show a visible pending state, and produce only one completion toast.
+- **PWA cache invalidation follows the release.** The app, server, static assets, service-worker cache, and contract tests use the same version so installed clients can receive the auth fix.
+
 ## New in v1.2.15
 
 - **Seven 66-book public-domain / CC0 English editions.** The reader, compare view, search, ministry remote, and Voice Mode include KJV, ASV, WEB, Berean Standard Bible (BSB), Darby (DBY), Young's Literal Translation (YLT), and Geneva (GNV). Geneva keeps its original 1599 spelling and native verse counts, which differ from KJV numbering in some passages. Source-side missing verse entries are audited and visibly marked rather than filled from another edition; see `data/raw/translations/SOURCES.md` and `tests/translations.js`.
@@ -119,8 +162,10 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
   Google sign-up. Earnings appear under **Earnings & Wallet** in Profile: withdrawable balance,
   people invited, total earned, and a progress bar to the ₦1,000 minimum. Withdraw unlocks at
   ₦1,000 and is reviewed by an administrator.
-- **Password handling.** The sign-in form has show/hide and "Keep me signed in", which asks the
-  server for a 30-day cookie. The browser stores only the email address — never the password.
+- **Password handling.** The sign-in form has show/hide and keeps every successful account
+  session persistent for 30 days, renewing it automatically while the reader remains active.
+  Password, Google, registration, and administrator sign-ins all use the same HTTP-only cookie;
+  explicit sign-out revokes it. The browser stores only the email address — never the password.
   Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
   is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
 - **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
@@ -162,11 +207,11 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
   (“the book of John chapter number one verse three”). Matching runs in strict-first tiers:
   exact → prefix → subsequence → edit distance. This removes the "Reference not found"
   regression: the old parser accepted only an exact book name with a colon.
-- **Voice Preacher Mode (premium, hands-free)** in Ministry Mode: the app listens to the
-  sermon and projects every spoken Bible reference to the audience display within
-  milliseconds of recognition. Spoken commands: “next verse”, “previous verse”,
-  “blank screen”, “show the verse”, “stop listening”. Includes live transcript, per-verse
-  latency readout, instant-send or approve-first mode, translation and accent settings.
+- **Voice Preacher Mode (hands-free)** in Ministry Mode: the app listens to the
+  sermon and can stage or send detected Bible references. Spoken commands: “next verse”,
+  “previous verse”, “blank screen”, “show the verse”, “stop listening”. Includes a live
+  transcript, per-verse latency readout, Off/Suggest/Auto follow modes, translation and
+  accent settings.
   - Needs Chrome or Edge (Web Speech API) and a secure page (`https://` or
     `http://localhost:4173`). A plain `http://192.168…` LAN address cannot access the
     microphone — the card explains this honestly instead of failing silently.
@@ -411,7 +456,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.15","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.1","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -463,7 +508,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.15 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.1 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

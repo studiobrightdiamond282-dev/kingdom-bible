@@ -8,7 +8,7 @@ const path=require('path');
 const vm=require('vm');
 const root=path.join(__dirname,'..');
 
-function el(){return{innerHTML:'',textContent:'',hidden:false,style:{},classList:{values:new Set(),add(x){this.values.add(x)},remove(x){this.values.delete(x)},contains(x){return this.values.has(x)}},remove(){},querySelector(){return null},setAttribute(){}}}
+function el(){return{innerHTML:'',textContent:'',hidden:false,style:{},attributes:{},classList:{values:new Set(),add(x){this.values.add(x)},remove(x){this.values.delete(x)},contains(x){return this.values.has(x)}},remove(){},querySelector(){return null},setAttribute(name,value){this.attributes[name]=String(value)},getAttribute(name){return this.attributes[name]??null},removeAttribute(name){delete this.attributes[name]}}}
 const main=el(),body=el(),stored={value:null};
 const document={body,documentElement:el(),querySelector(selector){return selector==='#main'?main:el()},querySelectorAll(){return[]},addEventListener(){}};
 const app=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
@@ -23,13 +23,18 @@ const context={
   console:{log(){},warn(){},error(){}},
 };
 vm.createContext(context);
-vm.runInContext(withoutInit+'\nglobalThis.__mobile={state:()=>state,cloneDefault,loadState,showSignInGate,navigate,route:()=>route,applyAccount,account:()=>accountState};',context,{filename:'public/app.js'});
+vm.runInContext(withoutInit+'\nglobalThis.__mobile={state:()=>state,cloneDefault,loadState,showAuthChecking,showSignInGate,navigate,route:()=>route,applyAccount,account:()=>accountState};',context,{filename:'public/app.js'});
 assert.equal(context.__mobile.state().reader.book,44,'default state must load without structuredClone');
 const cloned=context.__mobile.cloneDefault();cloned.profile.theme='sepia';
 assert.equal(context.__mobile.cloneDefault().profile.theme,'dark','fallback cloning must not share nested defaults');
 stored.value='{broken json';
 assert.equal(context.__mobile.loadState().reader.book,44,'corrupt local state must safely fall back to defaults');
+context.__mobile.showAuthChecking();
+assert(body.classList.contains('auth-checking'),'startup must show a neutral session-check state before auth is known');
+assert.equal(main.getAttribute('aria-busy'),'true','the session-check state announces its busy status');
+assert(main.innerHTML.includes('Checking your account…'),'the loading placeholder explains what is being checked');
 context.__mobile.showSignInGate();
+assert.equal(body.classList.contains('auth-checking'),false,'the neutral state ends before the confirmed signed-out gate appears');
 assert(body.classList.contains('gate-open'),'signed-out startup must add the full-screen gate');
 assert(main.innerHTML.includes('Sign in to continue'),'gate must replace the reader content');
 assert(main.innerHTML.includes('data-open-auth="register"')&&main.innerHTML.includes('data-open-auth="login"'),'gate must provide signup and login actions');

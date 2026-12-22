@@ -40,11 +40,17 @@ async function run(){
 
   const staleSignedInProbe=sandbox.KingdomPremium.load();
   assert.equal(pending.length,6,'a later session probe is also in flight');
+  let signedOutCallbacks=0;
+  sandbox.onAuth=user=>{if(user===null)signedOutCallbacks++};
   const logout=sandbox.KingdomPremium.signOut();
+  const duplicateLogout=sandbox.KingdomPremium.signOut();
+  assert.equal(logout,duplicateLogout,'concurrent sign-out callers share one operation');
+  assert.equal(pending.length,7,'duplicate sign-out calls must not send another request');
   assert.equal(pending[6].url,'/api/auth/logout','sign-out revokes the server session');
   resolveRequest(6,{ok:true});
-  await logout;
+  await Promise.all([logout,duplicateLogout]);
   assert.equal(sandbox.KingdomPremium.user,null,'sign-out clears the cached user immediately after revocation');
+  assert.equal(signedOutCallbacks,1,'duplicate callers notify the app only once');
   resolveRequest(4,{ok:true,googleClientId:'public-client-id'});
   resolveRequest(5,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
   await staleSignedInProbe;

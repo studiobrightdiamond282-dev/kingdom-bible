@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.15';
+const APP='KINGDOM BIBLE',VERSION='1.3.1';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -158,7 +158,7 @@ function baseUrl(){const a=sortedAddresses();return a.length?'http://'+a[0]+':'+
 
 /* ---------- Live service session (shared by display + phones) ---------- */
 const session={code:null,pinHash:null,createdAt:0,listeners:new Set(),remoteCount:0};
-const state={presentation:{ref:'',label:'',text:'',verses:[],translation:'kjv',theme:'royal',church:'',blank:true,ts:0},timer:null};
+const state={presentation:{kind:'scripture',title:'',ref:'',label:'',text:'',verses:[],translation:'kjv',theme:'royal',church:'',blank:true,ts:0},timer:null,hold:false};
 
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex').toUpperCase();
 function newCode(){const A='ACDEFGHJKLMNPQRTUVWXY34679';let c='';const b=crypto.randomBytes(6);for(let i=0;i<6;i++)c+=A[b[i]%A.length];return c}
@@ -177,7 +177,7 @@ function startSession(pin){
 
 /* The service code is a LAN-wide secret: it is what lets a phone drive the projector.
    Only code-authenticated routes may ever echo it back. */
-function snapshot(includeCode){return{presentation:state.presentation,timer:state.timer,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()}}
+function snapshot(includeCode){return{presentation:state.presentation,timer:state.timer,hold:state.hold,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()}}
 function broadcast(type,payload){
   const frame='event: '+type+'\ndata: '+JSON.stringify(payload)+'\n\n';
   for(const res of session.listeners){try{res.write(frame)}catch{session.listeners.delete(res)}}
@@ -186,35 +186,53 @@ function broadcast(type,payload){
 /* Apply one remote/display action to the shared state. */
 function applyAction(a){
   if(!a||typeof a!=='object')return{ok:false,error:'Invalid action'};
+  if(a.type==='hold'){
+    state.hold=!!a.hold;
+    const value={hold:state.hold,ts:Date.now()};
+    broadcast('hold',value);
+    return{ok:true,hold:state.hold};
+  }
+  if(state.hold&&['presentation','blank','next','prev'].includes(a.type))
+    return{ok:false,error:'Live output is on hold. Resume it from Presenter Control before sending changes.'};
   switch(a.type){
     case 'presentation':{
       const p=a.payload||{};
       const translation=p.translation==null?'kjv':p.translation;
+      const isSlide=p.kind==='slide';
       if(!TRANSLATIONS.includes(translation))return{ok:false,error:'Unsupported Bible translation'};
       const ref=String(p.ref||'').trim();
       const hasText=typeof p.text==='string'&&p.text.trim().length>0;
       const hasVerses=Array.isArray(p.verses)&&p.verses.length>0;
-      if(!ref&&(hasText||hasVerses))return{ok:false,error:'A Scripture reference is required to verify the selected Bible translation'};
-      if(ref){
-        const expected=resolve(ref,translation);
-        if(!expected)return{ok:false,error:'Reference is not available in the selected Bible translation'};
-        if(typeof p.text!=='string'||p.text!==expected.text)
-          return{ok:false,error:'Presentation text does not match the selected Bible translation'};
-        if(p.verses!=null){
-          if(!Array.isArray(p.verses)||p.verses.length!==expected.verses.length||
-            p.verses.some((verse,index)=>!verse||Number(verse.n)!==expected.verses[index].n||String(verse.text||'')!==expected.verses[index].text))
-            return{ok:false,error:'Presentation verses do not match the selected Bible translation'};
+      if(isSlide){
+        if(!String(p.title||'').trim()&&!hasText)return{ok:false,error:'A sermon slide needs a title or body'};
+        /* A sermon point's body is authored slide copy, not Bible text. Validate
+           an optional Scripture citation exists, but never compare the body to it. */
+        if(ref&&!resolve(ref,translation))return{ok:false,error:'Reference is not available in the selected Bible translation'};
+      }else{
+        if(!ref&&(hasText||hasVerses))return{ok:false,error:'A Scripture reference is required to verify the selected Bible translation'};
+        if(ref){
+          const expected=resolve(ref,translation);
+          if(!expected)return{ok:false,error:'Reference is not available in the selected Bible translation'};
+          if(typeof p.text!=='string'||p.text!==expected.text)
+            return{ok:false,error:'Presentation text does not match the selected Bible translation'};
+          if(p.verses!=null){
+            if(!Array.isArray(p.verses)||p.verses.length!==expected.verses.length||
+              p.verses.some((verse,index)=>!verse||Number(verse.n)!==expected.verses[index].n||String(verse.text||'')!==expected.verses[index].text))
+              return{ok:false,error:'Presentation verses do not match the selected Bible translation'};
+          }
+          for(const [field,value] of Object.entries({book:expected.book,chapter:expected.chapter,verse:expected.verse,verseEnd:expected.verseEnd}))
+            if(p[field]!=null&&Number(p[field])!==value)return{ok:false,error:'Presentation position does not match its Scripture reference'};
+          if(p.label!=null&&String(p.label)!==expected.label)return{ok:false,error:'Presentation label does not match its Scripture reference'};
         }
-        for(const [field,value] of Object.entries({book:expected.book,chapter:expected.chapter,verse:expected.verse,verseEnd:expected.verseEnd}))
-          if(p[field]!=null&&Number(p[field])!==value)return{ok:false,error:'Presentation position does not match its Scripture reference'};
-        if(p.label!=null&&String(p.label)!==expected.label)return{ok:false,error:'Presentation label does not match its Scripture reference'};
       }
       /* book 0 is Genesis, so only chapter/verse are strictly 1-based */
       const pos=v=>(Number.isFinite(+v)&&+v>=1)?+v:null;
       const book=v=>(Number.isFinite(+v)&&+v>=0&&+v<booksList().length)?+v:null;
       state.presentation={
+        kind:p.kind==='slide'?'slide':'scripture',
+        title:String(p.title||'').slice(0,180),
         ref:String(p.ref||'').slice(0,80),
-        label:String(p.label||p.ref||'').slice(0,120),
+        label:String(p.label||p.title||p.ref||'').slice(0,120),
         text:String(p.text||'').slice(0,4000),
         verses:Array.isArray(p.verses)?p.verses.slice(0,MAX_VERSES).map(v=>({n:v.n,text:String(v.text||'').slice(0,1000)})):[],
         /* position is kept so next/prev can walk the canon */
@@ -249,7 +267,7 @@ function applyAction(a){
       if(v>chs[ch-1].length){if(ch>=bk.chapters){if(bi===list.length-1)return{ok:false,error:'End of Bible'};bi++;ch=1}else ch++;v=1}
       const r=resolve(list[bi].name+' '+ch+':'+v,cur.translation);
       if(!r)return{ok:false,error:'Cannot advance'};
-      state.presentation={...cur,...r,blank:false,ts:Date.now()};
+      state.presentation={...cur,...r,kind:'scripture',title:'',blank:false,ts:Date.now()};
       broadcast('presentation',state.presentation);
       return{ok:true};
     }
@@ -314,6 +332,7 @@ const PREMIUM_CONFIG={
   liveHubUrl:String(process.env.LIVE_HUB_URL||'https://kingdom-bible.onrender.com').trim().replace(/\/+$/,''),
 };
 const AUTH_SESSION_TTL_MS=30*86400000;
+const AUTH_SESSION_RENEW_WINDOW_MS=7*86400000;
 const premiumSessions=new Map();
 const sessionTokenHash=token=>crypto.createHash('sha256').update(String(token)).digest('hex');
 function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],analytics:{daily:{}}}}
@@ -332,7 +351,7 @@ for(const saved of premiumStore.sessions){
   if(saved.role==='user'&&!saved.userId||saved.role==='admin'&&!saved.email)continue;
   premiumSessions.set(String(saved.tokenHash),{
     userId:saved.userId||null,role:saved.role,email:saved.email||'',createdAt:Number(saved.createdAt)||Date.now(),
-    expiresAt:Number(saved.expiresAt),persistent:!!saved.persistent
+    expiresAt:Number(saved.expiresAt),persistent:saved.persistent!==false
   });
 }
 function savePremiumStore(){
@@ -340,15 +359,15 @@ function savePremiumStore(){
   for(const [tokenHash,session]of premiumSessions)if(!session.expiresAt||session.expiresAt<=now)premiumSessions.delete(tokenHash);
   premiumStore.sessions=[...premiumSessions.entries()].map(([tokenHash,session])=>({
     tokenHash,userId:session.userId||null,role:session.role,email:session.email||'',createdAt:session.createdAt,
-    expiresAt:session.expiresAt,persistent:!!session.persistent
+    expiresAt:session.expiresAt,persistent:session.persistent!==false
   }));
   fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))
 }
-function createAuthSession(req,res,record,opts={}){
-  const token=crypto.randomBytes(32).toString('hex'),now=Date.now();
-  const session={...record,createdAt:now,expiresAt:now+AUTH_SESSION_TTL_MS};
+function createAuthSession(req,res,record){
+  const token=crypto.randomBytes(32).toString('hex'),now=Date.now(),expiresAt=now+AUTH_SESSION_TTL_MS;
+  const session={...record,persistent:true,createdAt:now,expiresAt};
   premiumSessions.set(sessionTokenHash(token),session);
-  setSession(req,res,token,opts);
+  setSession(req,res,token,expiresAt);
   return session;
 }
 function uid(prefix){return prefix+'_'+crypto.randomBytes(9).toString('hex')}
@@ -356,21 +375,31 @@ function referralCode(){return 'KB'+crypto.randomBytes(4).toString('hex').toUppe
 function passwordHash(password){const salt=crypto.randomBytes(16).toString('hex');return salt+':'+crypto.scryptSync(String(password),salt,32).toString('hex')}
 function passwordOk(password,stored){try{const [salt,hash]=String(stored).split(':');const got=crypto.scryptSync(String(password),salt,32);return crypto.timingSafeEqual(got,Buffer.from(hash,'hex'))}catch{return false}}
 function parseCookies(req){return Object.fromEntries(String(req.headers.cookie||'').split(';').map(x=>x.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2))}
-function setSession(req,res,session,opts={}){
-  /* The cookie stays HttpOnly and SameSite=Lax. Only "Keep me signed in" gets a
-     30-day browser cookie; the server stores a hash of its token so it can restore
-     the session after a service restart without persisting a reusable bearer token. */
+function setSession(req,res,token,expiresAt=Date.now()+AUTH_SESSION_TTL_MS){
+  /* Every auth flow receives the same HttpOnly, persistent cookie. Refresh it
+     only when near expiry; active readers stay signed in, while an idle device
+     eventually re-authenticates. Only a hash of the bearer token is persisted. */
   const proto=String(req.headers?.['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
   const secure=proto==='https'||!!req.socket.encrypted;
-  const maxAge=opts.remember===false?'':`; Max-Age=${30*86400}`;
-  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/${maxAge}${secure?'; Secure':''}`);
+  const expiry=Number(expiresAt)||Date.now()+AUTH_SESSION_TTL_MS;
+  const maxAge=Math.max(0,Math.ceil((expiry-Date.now())/1000));
+  res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Expires=${new Date(expiry).toUTCString()}; Max-Age=${maxAge}${secure?'; Secure':''}`);
 }
-function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')}
-function auth(req){
+function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT')}
+function auth(req,res){
   const token=parseCookies(req).kb_session;if(!token)return null;
-  const key=sessionTokenHash(token),session=premiumSessions.get(key);
-  if(session&&session.expiresAt<=Date.now()){premiumSessions.delete(key);savePremiumStore();return null}
-  return session||null;
+  const key=sessionTokenHash(token),session=premiumSessions.get(key),now=Date.now();
+  if(session&&session.expiresAt<=now){premiumSessions.delete(key);savePremiumStore();return null}
+  if(!session)return null;
+  /* Upgrade legacy browser-session tokens when they return, and roll forward
+     active persistent sessions when seven days or less remain. */
+  if(res&&(!session.persistent||session.expiresAt-now<=AUTH_SESSION_RENEW_WINDOW_MS)){
+    session.persistent=true;
+    session.expiresAt=now+AUTH_SESSION_TTL_MS;
+    setSession(req,res,token,session.expiresAt);
+    savePremiumStore();
+  }
+  return session;
 }
 /* ---------- Google Identity Services (ID token) verification ----------
    Dependency-free: Node imports a JWK directly, so we fetch Google's signing certs
@@ -434,17 +463,17 @@ function findUser(id){return premiumStore.users.find(u=>u.id===id)}
    silently leaves the old session signed in — which looks exactly like nothing
    happened. Returns how many tokens were killed so the caller can report it. */
 function dropSessionsFor(userId){let n=0;for(const [token,s]of premiumSessions)if(s.userId===userId){premiumSessions.delete(token);n++}return n}
-function sessionRecord(req){const a=auth(req);if(!a)return null;if(a.role==='admin')return{...a,user:null};const user=findUser(a.userId);return user?{...a,user}:null}
-function requireAuth(req,res){const s=sessionRecord(req);if(!s){json(res,401,{ok:false,error:'Please sign in'});return null}return s}
-function requireAdmin(req,res){const g=adminGate(req);if(!g.ok){denyAdmin(res,g);return null}const s=sessionRecord(req);if(!s||s.role!=='admin'){json(res,403,{ok:false,error:'Administrator access required'});return null}return s}
+function sessionRecord(req,res){const a=auth(req,res);if(!a)return null;if(a.role==='admin')return{...a,user:null};const user=findUser(a.userId);return user?{...a,user}:null}
+function requireAuth(req,res){const s=sessionRecord(req,res);if(!s){json(res,401,{ok:false,error:'Please sign in'});return null}return s}
+function requireAdmin(req,res){const g=adminGate(req,res);if(!g.ok){denyAdmin(res,g);return null}const s=sessionRecord(req,res);if(!s||s.role!=='admin'){json(res,403,{ok:false,error:'Administrator access required'});return null}return s}
 /* ---------- admin gate ------------
   /admin is protected by session-based authentication only.
   An admin session is created via POST /api/auth/login with admin credentials
   (PREMIUM_CONFIG.adminEmail / PREMIUM_CONFIG.adminPassword). No Tailscale,
   no tunnel, no IP allowlist — the same credentials work from localhost,
   Render, or any host that can reach this server. */
-function adminGate(req){
-  const s=sessionRecord(req);
+function adminGate(req,res){
+  const s=sessionRecord(req,res);
   if(!s)return{ok:false,why:'Please sign in'};
   if(s.role!=='admin')return{ok:false,why:'Administrator access required'};
   return{ok:true,how:'session'};
@@ -805,24 +834,23 @@ const server=http.createServer(async(req,res)=>{
       return json(res,201,{ok:true,user:publicUser(u),message:'Your 30-day free trial has started'});
     }
     if(p==='/api/auth/logout'&&req.method==='POST'){const c=parseCookies(req).kb_session;if(c&&premiumSessions.delete(sessionTokenHash(c)))savePremiumStore();clearSession(res);return json(res,200,{ok:true})}
-    /* ---------- "Keep me signed in" ----------
-       "Remember my password" must never store the password itself: anyone with the
-       device could read it straight out of localStorage. Instead the browser keeps
-       only the email for prefill, and the SERVER decides how long the session token
-       lives. Default = session cookie that dies with the browser tab; opted-in = a
-       30-day Max-Age cookie that survives a restart. */
+    /* ---------- persistent sign-in ----------
+       Never store a password in the browser. Every successful sign-in receives
+       an HttpOnly 30-day idle-timeout cookie; active sessions renew automatically,
+       and only an explicit logout revokes them before expiry. The old remember:false
+       request field is ignored so older clients cannot create a session cookie. */
     if(p==='/api/auth/login'&&req.method==='POST'){
-      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||''),remember=b.remember!==false;
+      const b=await body(req),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
       if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
       const u=premiumStore.users.find(x=>x.email===email);
       if(!u||!passwordOk(password,u.passwordHash))return json(res,401,{ok:false,error:'Email or password is incorrect'});
       /* A Google-only account has a random throwaway password. Saying so is far more
          use than a bare "incorrect", and avoids sending people round a support loop. */
       if(u.authProvider==='google'&&!u.passwordSet)return json(res,401,{ok:false,error:'This account signs in with Google',useGoogle:true});
-      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email,persistent:remember},{remember});audit('auth.login',u.id,{remember});return json(res,200,{ok:true,user:publicUser(u)});
+      createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});audit('auth.login',u.id,{persistent:true});return json(res,200,{ok:true,user:publicUser(u)});
     }
     if(p==='/api/auth/me'&&req.method==='GET'){
-      const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
+      const s=sessionRecord(req,res);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
     }
     if(p==='/api/payments/initialize'&&req.method==='POST'){
       const s=requireAuth(req,res);if(!s)return;
@@ -1205,7 +1233,7 @@ const server=http.createServer(async(req,res)=>{
       else if(p==='/admin'||p==='/admin/'||p==='/admin-portal.html'||p==='/admin.js'){
         /* Every private portal asset requires an existing administrator session.
            The public admin.html is only a static-host handoff page. */
-        const g=adminGate(req);
+        const g=adminGate(req,res);
         if(!g.ok){
           const html='<!doctype html><meta charset="utf-8"><title>Administrator</title><body style="font:16px system-ui;background:#07142f;color:#e8ecff;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:32rem;padding:2rem;text-align:center"><h1 style="font-size:1.25rem;margin:0 0 .75rem">Administrator portal is private</h1><p style="opacity:.75;line-height:1.6">'+escHtml(g.why||'Not available')+'</p></div>';
           res.writeHead(403,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(html);

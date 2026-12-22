@@ -172,6 +172,32 @@ const QR=global.window.QR;
   const esBad=await fetch(B+'/api/stream?code=NOPE00');
   ok('display stream rejects an invalid code',esBad.status===401,'status '+esBad.status);
 
+  console.log('\n--- sermon slide payloads ---');
+  const deckPush=await post('/api/remote/action',{code,action:{type:'presentation',payload:{
+    kind:'slide',title:'Faith in the waiting season',label:'Sermon point',
+    text:'Remember the faithfulness of God.',ref:'Romans 8:28',theme:'royal',church:'KINGDOM BIBLE',blank:false}}});
+  const deckState=await j('/api/state');
+  ok('live hub preserves a sermon slide title and body',deckPush.body.ok===true&&deckState.body.presentation.kind==='slide'
+    &&deckState.body.presentation.title==='Faith in the waiting season'&&deckState.body.presentation.text==='Remember the faithfulness of God.');
+  const slideAgain=await post('/api/remote/action',{code,action:{type:'presentation',payload:{
+    kind:'slide',title:'Faith in the waiting season',label:'Sermon point',text:'Remember the faithfulness of God.',
+    ref:'Romans 8:28',theme:'light',church:'KINGDOM BIBLE',blank:false}}});
+  const themedSlide=await j('/api/state');
+  ok('a remote presentation update can retain slide metadata',slideAgain.body.ok===true&&themedSlide.body.presentation.kind==='slide'
+    &&themedSlide.body.presentation.title==='Faith in the waiting season'&&themedSlide.body.presentation.theme==='light');
+  const held=await post('/api/remote/action',{code,action:{type:'hold',hold:true}});
+  const heldState=await j('/api/state');
+  ok('hold is shared by the authenticated live session',held.body.ok===true&&heldState.body.hold===true);
+  const heldPush=await post('/api/remote/action',{code,action:{type:'presentation',payload:{kind:'slide',title:'Should not go live',text:'Held'}}});
+  ok('held output rejects remote presentation changes',heldPush.status===400&&/on hold/i.test(heldPush.body.error||''));
+  const released=await post('/api/remote/action',{code,action:{type:'hold',hold:false}});
+  ok('presenter can release the live hold',released.body.ok===true&&(await j('/api/state')).body.hold===false);
+  await post('/api/remote/action',{code,action:{type:'presentation',payload:{ref:ps.body.ref,text:ps.body.text,verses:ps.body.verses,
+    book:ps.body.book,chapter:ps.body.chapter,verse:ps.body.verse,verseEnd:ps.body.verseEnd,
+    translation:'kjv',theme:'royal',church:'KINGDOM BIBLE',blank:false}}});
+  const scriptureAgain=await j('/api/state');
+  ok('a Scripture slide replaces a sermon-slide frame cleanly',scriptureAgain.body.presentation.kind==='scripture'&&scriptureAgain.body.presentation.ref==='Psalms 23:1');
+
   console.log('\n--- phone remote navigation ---');
   const nx=await post('/api/remote/action',{code,action:{type:'next'}});
   const after=await j('/api/state');

@@ -62,8 +62,8 @@ const htmlOnApi={status:200,json:false,body:null};
   ok('app.js contains no C1 controls or replacement glyphs',!/[\u007f-\u009f\ufffd]/i.test(app));
   ok('reader and ministry Previous controls use a visible left arrow',(app.match(/← Previous/g)||[]).length>=2);
   ok('cross-reference and trial-time icons are visible Unicode symbols',app.includes('↔</span>Cross refs')&&app.includes('⏳ <strong>'));
-  ok('presenter preview wraps verse text with real curly quotation marks',/<blockquote>“\$\{esc\(cur\.text\)\}”<\/blockquote>/.test(app));
-  ok('live presenter-preview updates keep the same quotation marks',/el\.innerHTML=`<blockquote>“\$\{esc\(v\.text\)\}”<\/blockquote>/.test(app));
+  ok('presenter preview wraps verse text with real curly quotation marks',/function presenterMarkup\(v,emptyLabel\)[\s\S]*?return `<blockquote>“\$\{esc\(v\.text\|\|''\)\}”<\/blockquote>/.test(app));
+  ok('live presenter-preview updates use the same shared markup',/function updateMinistryPreview\(v\)[\s\S]*?el\.innerHTML=presenterMarkup\(v/.test(app)&&/function updateMinistryLive\(v\)[\s\S]*?el\.innerHTML=presenterMarkup\(v/.test(app));
   ok('audience stage wraps verse text with real curly quotation marks',/verseBox\.innerHTML=`<blockquote>“\$\{body\}”<\/blockquote>/.test(app));
   const nowCardRule=(styles.match(/\.live-now\{([^}]*)\}/)||[])[1]||'';
   const nowVerseRule=(styles.match(/\.live-now blockquote\{([^}]*)\}/)||[])[1]||'';
@@ -107,7 +107,7 @@ const htmlOnApi={status:200,json:false,body:null};
 
   console.log('\n--- presenter navigation without a hub ---');
   {
-    ok('prev/next fall back to a local canon walk',/if\(!hub\(\)\.isLive\(hubState\)\)return localStep\(d(,quiet)?\)/.test(app));
+    ok('prev/next fall back to a local canon walk when held, staged, or offline',/if\(!hub\(\)\.isLive\(hubState\)\|\|m\.hold\|\|!m\.current\|\|m\.current\.book==null\)return localStep\(d,quiet\)/.test(app));
     ok('the local walker crosses book and chapter boundaries',
       /bi--;ch=books\[bi\]\.chapters/.test(app)&&/bi\+\+;ch=1/.test(app));
     ok('the local walker blocks at both ends of the canon',

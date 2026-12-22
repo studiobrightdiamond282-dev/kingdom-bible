@@ -182,6 +182,16 @@ body.presentation-body *::-moz-selection{background:transparent;color:inherit}
 body.presentation-body input,
 body.presentation-body textarea{user-select:text;-webkit-user-select:text;cursor:text}
 body.presentation-body img{-webkit-user-drag:none;user-drag:none;pointer-events:none}
+/* Text-only sermon deck slides share the same capture-safe fit pipeline as Scripture. */
+.presentation-verse.is-slide{width:min(84vw,1450px);max-width:min(84vw,1450px)}
+.presentation-stage .presentation-slide-copy{width:100%;max-width:1250px;margin:0 auto;text-align:center}
+.presentation-stage .presentation-slide-label{display:block;margin-bottom:2.5vh;font:800 clamp(12px,1.2vw,20px)/1.4 var(--ui);letter-spacing:.24em;color:#f5d778}
+.presentation-stage .presentation-slide-copy blockquote{max-width:1200px;margin:0 auto;font:700 clamp(36px,5vw,88px)/1.18 var(--ui);letter-spacing:-.025em;text-wrap:balance}
+.presentation-stage .presentation-slide-copy p{max-width:1050px;margin:3vh auto 0;font:500 clamp(22px,2.4vw,42px)/1.5 var(--ui);white-space:pre-wrap;text-wrap:pretty;opacity:.9}
+.presentation-stage .presentation-slide-copy cite{margin-top:3vh}
+.presentation-stage.light .presentation-slide-label{color:#99710a}
+.presentation-stage.light .presentation-slide-copy p{color:#334155}
+.remote-hold{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(245,158,11,.35);border-radius:12px;background:rgba(245,158,11,.1);color:#fcd34d;font-size:12px;line-height:1.5}.remote-body button:disabled,.remote-body input:disabled{opacity:.48;cursor:not-allowed}
 @media(max-width:1180px){.reader-layout{grid-template-columns:minmax(0,1fr) 290px}.book-panel{display:none}.reader-mobile-books{display:block}.quick-grid{grid-template-columns:repeat(4,1fr)}.home-stats{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:900px){:root{--top:66px}.sidebar{display:none}.topbar{left:0;padding:0 16px}.mobile-brand{display:block}.crumb{display:none}.command-trigger{margin:0}.command-trigger span:nth-child(2),.command-trigger kbd{display:none}.command-trigger{flex:0;width:42px;padding:0;justify-content:center}.top-actions .icon-btn:first-child{display:none}.top-actions #notifBtn{display:none}main{margin-left:0;padding:calc(var(--top) + 20px) 16px 105px}.mobile-nav{position:fixed;z-index:50;display:flex;left:0;right:0;bottom:0;height:72px;padding:6px 10px max(7px,env(safe-area-inset-bottom));background:color-mix(in srgb,var(--surface),transparent 3%);backdrop-filter:blur(18px);border-top:1px solid var(--line);justify-content:space-around}.mobile-nav .nav-btn{flex:1;display:flex;flex-direction:column;gap:2px;padding:5px;font-size:9px;text-align:center;align-items:center}.mobile-nav .nav-btn.active{box-shadow:none;background:transparent}.mobile-nav .nav-icon{font-size:18px}.quick-fab{width:48px;height:48px;right:18px;bottom:84px;border-radius:15px}.daily-grid,.split-layout,.ministry-grid{grid-template-columns:1fr}.today-stack{grid-template-columns:1fr 1fr;grid-template-rows:unset}.reader-layout{display:block}.study-panel{display:none}.reader-toolbar{top:var(--top);overflow:auto}.chapter-paper{border-radius:14px;padding:28px 20px}.reader-select{max-width:145px}.ai-layout{grid-template-columns:1fr}.ai-side{display:none}.ai-main{min-height:calc(100vh - 190px)}.plan-grid{grid-template-columns:repeat(2,1fr)}.profile-layout{grid-template-columns:1fr}.settings-nav{display:flex;overflow:auto}.settings-nav button{white-space:nowrap;width:auto}.form-grid{grid-template-columns:1fr}.form-grid .full{grid-column:auto}.action-grid{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:580px){.topbar{gap:9px}.top-actions{margin-left:auto}.top-actions .icon-btn{display:none}.welcome-row{align-items:start}.welcome-row .secondary-btn{display:none}.welcome-row .dev-controls,.welcome-row .dev-controls .secondary-btn{display:flex}.verse-card{min-height:340px;padding:24px}.verse-card blockquote{font-size:24px}.today-stack{grid-template-columns:1fr}.home-stats{grid-template-columns:1fr 1fr;gap:8px}.stat-card{padding:12px;gap:9px}.stat-icon{width:35px;height:35px}.stat-card strong{font-size:17px}.quick-grid{grid-template-columns:repeat(4,1fr)}.quick-card{padding:12px 4px}.quick-card span{width:33px;height:33px}.section-head{margin-top:25px}.reader-toolbar .reader-spacer{display:none}.reader-toolbar{gap:5px}.reader-toolbar .icon-btn{flex:none}.reader-toolbar .secondary-btn{font-size:0;width:40px;padding:0;height:40px}.reader-toolbar .secondary-btn span{font-size:15px}.chapter-paper h1{font-size:30px}.scripture-text{font-size:var(--reader-size)}.plan-grid{grid-template-columns:1fr}.prompt-grid{grid-template-columns:1fr}.message.user{max-width:90%}.profile-header{padding:18px}.action-grid{grid-template-columns:repeat(3,1fr)}.modal-backdrop{align-items:flex-end;padding:0}.modal{border-radius:20px 20px 0 0;max-height:92vh;padding-bottom:max(22px,env(safe-area-inset-bottom))}.command-modal{align-self:flex-start;margin:8px;border-radius:17px}.toast-root{left:16px;right:16px;top:75px}.toast{text-align:center}.big-search{padding:5px}.search-hero h1{font-size:32px}.control-card,.service-panel{padding:15px}}
@@ -258,11 +268,18 @@ body.presentation-body img{-webkit-user-drag:none;user-drag:none;pointer-events:
 .gate-note a{color:var(--gold)}
 body.gate-open .topbar,body.gate-open .sidebar,body.gate-open .mobile-nav,body.gate-open .quick-fab,body.gate-open #trialBanner{display:none!important}
 body.gate-open main{margin-left:0;padding:24px 16px;min-height:100vh}
+body.auth-checking .topbar,body.auth-checking .sidebar,body.auth-checking .mobile-nav,body.auth-checking .quick-fab,body.auth-checking #trialBanner{display:none!important}
+body.auth-checking main{margin-left:0;padding:24px 16px;min-height:100vh}
+body.auth-unavailable .topbar,body.auth-unavailable .sidebar,body.auth-unavailable .mobile-nav,body.auth-unavailable .quick-fab,body.auth-unavailable #trialBanner{display:none!important}
+body.auth-unavailable main{margin-left:0;padding:24px 16px;min-height:100vh}
 .trial-banner{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;padding:11px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--gold),transparent 62%);background:color-mix(in srgb,var(--gold),transparent 90%);color:var(--ink);font-size:12.5px}
 .trial-banner[hidden]{display:none}
 .trial-banner strong{color:var(--gold)}
 /* Google sign-in */
 .google-mount{display:flex;justify-content:center;margin:16px 0 4px;min-height:44px}
+.google-mount[aria-busy="true"]{flex-direction:column;align-items:center;pointer-events:none}
+.google-signin-status{margin:6px 0 0;text-align:center}
+#premiumAuth button[type="submit"]:disabled{opacity:.55;cursor:wait}
 .auth-divider{display:flex;align-items:center;gap:12px;margin:14px 0 4px;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.1em}
 .auth-divider:before,.auth-divider:after{content:"";flex:1;height:1px;background:var(--line)}
 
@@ -280,13 +297,14 @@ body.gate-open main{margin-left:0;padding:24px 16px;min-height:100vh}
 .referral-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .referral-box .referral-link-row{margin-top:12px}
 
-/* password field with a show/hide control, plus the keep-me-signed-in row */
+/* password field with show/hide and a clear persistent-session reminder */
 .password-field{position:relative;display:flex;align-items:center}
 .password-field input{padding-right:44px;width:100%}
 .password-toggle{position:absolute;right:6px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;font-size:15px;line-height:1}
 .password-toggle:hover{background:var(--surface-2);color:var(--text)}
 .password-toggle:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 .auth-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}
+.auth-session-note{flex:1 1 180px;color:var(--muted);font-size:12px;line-height:1.45}
 .check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer}
 .check input{width:16px;height:16px;accent-color:var(--gold);cursor:pointer}
 

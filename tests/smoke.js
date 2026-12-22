@@ -84,8 +84,8 @@ assert(/function validPaystackTransaction[\s\S]*amount>=Number\(tx\.amount\)\*10
 assert(serverPremiumSrc.includes("createHmac('sha512'")&&serverPremiumSrc.includes('timingSafeEqual(expected,supplied)'),'Paystack webhooks must verify the provider signature in constant time');
 /* The administrator portal is protected by an authenticated admin session.
    Both the HTML shell and every admin API must fail closed for non-admin users. */
-assert(/function adminGate\(req\)[\s\S]*?sessionRecord\(req\)[\s\S]*?s\.role!==?'admin'/.test(serverPremiumSrc),'admin access must require a session whose role is admin');
-assert(/p==='\/admin'/.test(serverPremiumSrc)&&/adminGate\(req\)/.test(serverPremiumSrc),'the /admin page itself must be gated so outsiders cannot load the login form');
+assert(/function adminGate\(req(?:,res)?\)[\s\S]*?sessionRecord\(req(?:,res)?\)[\s\S]*?s\.role!==?'admin'/.test(serverPremiumSrc),'admin access must require a session whose role is admin');
+assert(/p==='\/admin'/.test(serverPremiumSrc)&&/adminGate\(req(?:,res)?\)/.test(serverPremiumSrc),'the /admin page itself must be gated so outsiders cannot load the login form');
 assert(/p==='\/admin-portal\.html'/.test(serverPremiumSrc),'the direct authenticated admin-shell path must be gated too');
 assert(fs.readFileSync(path.join(pub,'admin.html'),'utf8').includes('https://kingdom-bible.onrender.com/?admin=1'),'the static admin page must link to the live, gated admin route');
 assert(fs.readFileSync(path.join(pub,'admin-portal.html'),'utf8').includes('id=\"adminApp\"'),'the Node admin route must retain its private portal shell');
@@ -109,6 +109,7 @@ assert(html.includes('/reading-plans.js')&&html.indexOf('/reading-plans.js')<htm
 assert(html.includes('/voice.js'),'index.html must load voice.js');
 assert(html.includes('/premium.js'),'index.html must load premium.js');
 assert(html.indexOf('/bible-ref.js')<html.indexOf('/app.js'),'bible-ref.js must load before app.js');
+assert(html.indexOf('/presenter-state.js')<html.indexOf('/app.js'),'presenter-state.js must load before app.js');
 assert(swSrc0.includes('/bible-ref.js')&&swSrc0.includes('/voice.js')&&swSrc0.includes('/premium.js'),'the service worker must precache the reference, voice, and premium modules');
 assert(swSrc0.includes('/devotionals.js'),'the service worker must precache the devotionals bundle');
 assert(swSrc0.includes('/reading-plans.js'),'the service worker must precache the reading-plan schedule');
@@ -129,6 +130,7 @@ for(const phrase of ['wrong mic','Voicemeeter','https://','localhost','vMix','OB
 const voiceSrc=fs.readFileSync(path.join(pub,'voice.js'),'utf8');
 assert(voiceSrc.includes('FUSE_MS=350')&&voiceSrc.includes('CHAPTER_HOLD_MS=1100'),'Voice Scripture lock fuse timings missing');
 assert(voiceSrc.includes('dispatchKeys')&&voiceSrc.includes('dispatchKeys.add(key)'),'Voice dedupe key must lock at dispatch time');
+assert(voiceSrc.includes('id=\"voiceMode\"')&&voiceSrc.includes('settings.mode===\'suggest\'')&&voiceSrc.includes('settings.mode===\'auto\''),'Voice Preacher Mode must expose Off/Suggest/Auto follow modes');
 const serverSrc1=fs.readFileSync(path.join(root,'server.js'),'utf8');
 assert(serverSrc1.includes("require('./public/bible-ref.js')"),'server.js must use the shared reference engine');
 /* Voice Preacher Mode needs the microphone for THIS origin only */
@@ -159,13 +161,14 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.15','package.json version');
+assert.equal(pkg.version,'1.3.1','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
 /* service worker must never serve a cached verse to the live projector */
 const sw=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 assert(sw.includes('/present')&&sw.includes('network only'),'service worker must treat /present as network-only');
+assert(sw.includes('/presenter-state.js'),'service worker must precache the presenter state module');
 
 /* the presenter must not fall back to a code-less, localhost-only display URL */
 assert(!/window\.open\('\/present'/.test(app),'presenter must open the LAN display URL with the service code');
@@ -175,7 +178,8 @@ assert(/function showSignInGate\(\)/.test(app),'signed-out users must receive a 
 assert(/if\(!accountState\.signedIn\)\{showSignInGate\(\);return\}/.test(app),'route navigation must fail closed while signed out');
 assert(/window\.addEventListener\('keydown',e=>\{\s*if\(!accountState\.signedIn\)return/.test(app),'keyboard shortcuts must not open app features behind the sign-in gate');
 const initSrc=app.slice(app.indexOf('async function init()'),app.indexOf('function renderNav()'));
-assert(/showSignInGate\(\);\s*registerPWA\(\);networkStatus\(\);/.test(initSrc),'the gate appears before account loading while install and network support still initialize');
+assert(/showAuthChecking\(\);\s*registerPWA\(\);networkStatus\(\);/.test(initSrc),'a neutral account-check screen appears before session loading while install and network support still initialize');
+assert(/showSignInGate\(\);paintTrialBanner\(\);[\s\S]*?return/.test(initSrc),'the full sign-in gate appears only after account verification confirms there is no session');
 assert(/if\(!accountState\.signedIn\)\{[\s\S]*?showSignInGate\(\);[\s\S]*?return/.test(initSrc),'init() must not render a reader route without a verified account');
 assert(/presenting\(\)\)[\s\S]*?renderPresentation\(\);return/.test(initSrc),'the capture-only audience display remains usable for projection');
 assert(/data-open-auth="register"/.test(app)&&/data-open-auth="login"/.test(app),'the account gate offers both registration and sign-in');
@@ -183,8 +187,9 @@ assert(/New accounts receive a 30-day free trial/.test(app),'the gate explains t
 assert(/Notes and reading progress stay in this browser; they are not synced to your account/.test(app),'the gate accurately discloses that reading data remains local and is not synced');
 assert(/Sign-in is required before opening the reader/.test(fs.readFileSync(path.join(pub,'offline.html'),'utf8')),'the offline fallback must not promise access that requires account verification');
 assert(!/Bible reading is free/.test(app),'signed-out users must not be promised guest reader access');
-assert(/registerPWA\(\);networkStatus\(\);/.test(initSrc),'the service worker and network status still initialize while the gate is shown');
+assert(/registerPWA\(\);networkStatus\(\);/.test(initSrc),'the service worker and network status still initialize while the neutral session check is shown');
 assert(css.includes('body.gate-open .quick-fab,body.gate-open #trialBanner{display:none!important}')&&css.includes('body.gate-open #trialBanner'),'application controls and trial banners stay hidden behind the gate');
+assert(css.includes('body.auth-checking .sidebar,body.auth-checking .mobile-nav')&&css.includes('body.auth-checking main{margin-left:0'),'reader controls remain covered during session verification without showing the sign-in gate');
 assert(/function cloneDefault\(\).*typeof structuredClone/.test(app),'app state has a JSON fallback for older Android WebViews');
 
 /* ---- Google sign-in must actually be reachable under the CSP ---- */
