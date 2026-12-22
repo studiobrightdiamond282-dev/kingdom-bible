@@ -4,6 +4,14 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.0
+
+- **Presenter Console with separate Preview and On Air.** Stage Scripture or a sermon point, review it in the Preview pane, and publish it only with **Go live**. Hold pauses audience changes while the presenter prepares; paired-phone presentation controls respect the same live hold.
+- **Local service queue and recent history.** Queue mixed Scripture passages and sermon slides, promote the next queued item, and restore recent live items. Queue, history, and sermon deck remain on this browser; they are not cloud-synced.
+- **Sermon-point deck and outline import.** Create title/body slides with an optional validated Scripture reference. Import plain text, Markdown, or JSON outlines up to 100 KB; PowerPoint, PDF, Word, and image parsing are not supported. Files are read locally and never uploaded.
+- **Voice Preacher follow modes.** Off keeps transcript only, Suggest stages detected references for review, and Auto sends them live. Browser speech recognition and local Bible data are used; no paid AI API is involved.
+- **Installed clients receive the release.** The app, server, API metadata, and service-worker cache versions are aligned, and the presenter state module is included in the offline shell.
+
 ## New in v1.2.18
 
 - **Verified sign-in reliably enters the app.** After email or Google credentials are accepted, the shell clears the gate and opens Home. If that handoff is missing, throws, or has no cached user, startup restores the server session instead of reporting a false credential failure.
@@ -436,7 +444,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.18","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.0","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -488,7 +496,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.18 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.0 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

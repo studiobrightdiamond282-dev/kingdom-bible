@@ -9,7 +9,7 @@ const source=fs.readFileSync(path.join(__dirname,'../public/voice.js'),'utf8');
 
 function createVoiceHarness(hooks={}){
   const elements={};
-  for(const id of ['voiceMic','voiceTr','voiceLang','voiceAuto','voiceLog','voiceStatus','voiceHint','voiceTranscript']){
+  for(const id of ['voiceMic','voiceTr','voiceLang','voiceMode','voiceLog','voiceStatus','voiceHint','voiceTranscript']){
     elements['#'+id]={
       innerHTML:'',textContent:'',className:'',attributes:{},
       classList:{toggle(){}},
@@ -37,6 +37,8 @@ function createVoiceHarness(hooks={}){
   vm.createContext(sandbox);
   vm.runInContext(source,sandbox,{filename:'public/voice.js'});
   const voice=window.KingdomVoice;
+  /* These integration scenarios assert the live-send path explicitly. */
+  voice.settings.mode='auto';
   voice.bind(hooks);
 
   async function flush(){await new Promise(resolve=>setImmediate(resolve))}

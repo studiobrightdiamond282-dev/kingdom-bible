@@ -39,7 +39,12 @@ const FUSE_MS=350,CHAPTER_HOLD_MS=1100;
 const RESTART_MS=60,RESTART_MAX_MS=800;
 /* 'unknown' | 'on' | 'cloud' — which speech engine answered. See ensureOnDevice(). */
 let engine='unknown',engineNote='';
-const settings=Object.assign({lang:'en-US',auto:true,tr:'',numStyle:'chapter',deviceId:'',onDevice:true},load());
+const savedSettings=load();
+const settings=Object.assign({lang:'en-US',tr:'',numStyle:'chapter',deviceId:'',onDevice:true},savedSettings);
+/* Keep old installations' explicit instant-send preference, but default a fresh
+   install to Suggest so a detected reference is reviewed before it reaches ON AIR. */
+settings.mode=['off','suggest','auto'].includes(savedSettings.mode)?savedSettings.mode:(savedSettings.auto===false?'suggest':savedSettings.auto===true?'auto':'suggest');
+delete settings.auto;
 function load(){try{return JSON.parse(localStorage.getItem(LSV)||'{}')}catch{return{}}}
 function persist(){try{localStorage.setItem(LSV,JSON.stringify(settings))}catch{}}
 const $=s=>document.querySelector(s);
@@ -89,7 +94,7 @@ function cardHtml(){
       <option value="split" ${settings.numStyle==='split'?'selected':''}>“Genesis 13” is 1:3</option>
     </select></div>
     <div class="field"><label>Microphone</label><select id="voiceDevice"><option value="">System default</option></select></div>
-    <label class="voice-toggle"><input type="checkbox" id="voiceAuto" ${settings.auto?'checked':''}> Send to the display instantly (untick to approve each verse first)</label>
+    <div class="field"><label>Preacher follow mode</label><select id="voiceMode"><option value="off" ${settings.mode==='off'?'selected':''}>Off · transcript only</option><option value="suggest" ${settings.mode==='suggest'?'selected':''}>Suggest · stage for review</option><option value="auto" ${settings.mode==='auto'?'selected':''}>Auto · send live</option></select></div>
   </div>
   <div class="voice-meter" aria-hidden="true"><span id="voiceMeterFill"></span><em id="voiceMeterHint">Mic level appears while listening — speak and watch for green movement.</em></div>
   <div class="voice-log" id="voiceLog">${logHtml()}</div>
@@ -385,7 +390,7 @@ function schedule(hit,key,delay){
   },delay);
 }
 function handleSegment(text,isFinal,alts){
-  if(!hooks||!g.KingdomRef)return;
+  if(!hooks||!g.KingdomRef||settings.mode==='off')return;
   const list=(Array.isArray(alts)&&alts.length?[text].concat(alts):[text]).filter(Boolean);
   const firstCmd=items=>{
     for(const t of items){const c=g.KingdomRef.command(t);if(c)return c}
@@ -467,9 +472,13 @@ function dispatch(hit,key){
      the same verse again while the first send is still in flight. */
   if(key&&dispatchKeys.has(key))return;
   if(key){dispatchKeys.add(key);try{dispatchAt.set(key,Date.now())}catch(e){}}
-  if(!settings.auto){
+  if(settings.mode==='off')return;
+  if(settings.mode==='suggest'&&hooks.suggest){
     const label=hit.ctx?('verse '+hit.verse+(hit.verseEnd?'-'+hit.verseEnd:'')):(g.KingdomRef.format(hit,hooks.books)||'reference');
-    addLog('Heard “'+label+'” — approve to send',' ',null,hit,'',key);
+    Promise.resolve(hooks.suggest(hit,settings.tr)).then(v=>{
+      if(v&&v.ref)addLog(v.ref+' staged in Preview — review before live','hit',null,hit,'◇',key);
+      else addLog('Heard “'+label+'” but could not prepare a passage','miss');
+    }).catch(()=>addLog('Could not prepare the detected passage','miss'));
     return;
   }
   fire(hit,key);
@@ -483,7 +492,8 @@ function fire(hit,key){
   const done=v=>{
     if(v&&v.ref&&v.ok!==false){
       const ms=Math.round(((g.performance&&g.performance.now)?g.performance.now():Date.now())-started);
-      addLog(v.ref+' sent to the display','hit',ms,null,'▣');
+      const message=v.failed?v.ref+' was not sent — check the live session':v.staged?v.ref+' staged — output is held':v.ref+' sent to the display';
+      addLog(message,v.failed?'miss':'hit',ms,null,v.staged?'◇':'▣');
     }else{
       const detail=v&&v.error;
       addLog(detail?'Could not send reference: '+detail:'Heard a reference but it could not be sent','miss');
@@ -510,7 +520,10 @@ function runCommand(cmd){
   try{
     Promise.resolve(fn()).then(out=>{
       if(failed(out))reportFailure(out);
-      else addLog('▶ '+label+' (voice command)','hit',null,null,'◆');
+      else{
+        const held=hooks.isHeld&&hooks.isHeld();
+        addLog(held?label+' staged in Preview — output is held':'▶ '+label+' (voice command)','hit',null,null,held?'◇':'◆');
+      }
     }).catch(e=>reportFailure({error:e&&e.message||'Command failed'}));
   }catch(e){reportFailure({error:e&&e.message||'Command failed'})}
 }
@@ -522,7 +535,7 @@ function bind(h){
   if(mic)mic.onclick=()=>{wantListen?stop():start()};
   const tr=$('#voiceTr');if(tr)tr.onchange=e=>{settings.tr=e.target.value;persist();if(hooks.warm)hooks.warm(settings.tr)};
   const lang=$('#voiceLang');if(lang)lang.onchange=e=>{settings.lang=e.target.value;persist();engine='unknown';engineNote='';if(wantListen){/* apply the new language live */if(rec){try{rec.onend=null;rec.stop()}catch{}rec=null;starting=false}ensureOnDevice();spin()}};
-  const auto=$('#voiceAuto');if(auto)auto.onchange=e=>{settings.auto=!!e.target.checked;persist()};
+  const mode=$('#voiceMode');if(mode)mode.onchange=e=>{settings.mode=['off','suggest','auto'].includes(e.target.value)?e.target.value:'suggest';persist();addLog('Preacher follow mode: '+({off:'transcript only',suggest:'stage for review',auto:'send live'}[settings.mode]),'')};
   const num=$('#voiceNumStyle');if(num){num.value=settings.numStyle||'chapter';num.onchange=e=>{settings.numStyle=(e.target.value==='split')?'split':'chapter';persist();notify(settings.numStyle==='split'?'Spoken numbers: “Genesis 13” reads as 1:3':'Spoken numbers: “Genesis 13” reads as chapter 13')}};
   const dev=$('#voiceDevice');if(dev){refreshDevices();dev.onchange=e=>{settings.deviceId=e.target.value||'';persist();if(wantListen)startMeter();notify(settings.deviceId?'Microphone preference saved — also set this mic as the OS default input so the recogniser hears it.':'Using the system default microphone.')}};
   const logEl=$('#voiceLog');

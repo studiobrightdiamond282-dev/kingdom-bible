@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.18';
+const APP='KINGDOM BIBLE',VERSION='1.3.0';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -198,24 +198,32 @@ function applyAction(a){
     case 'presentation':{
       const p=a.payload||{};
       const translation=p.translation==null?'kjv':p.translation;
+      const isSlide=p.kind==='slide';
       if(!TRANSLATIONS.includes(translation))return{ok:false,error:'Unsupported Bible translation'};
       const ref=String(p.ref||'').trim();
       const hasText=typeof p.text==='string'&&p.text.trim().length>0;
       const hasVerses=Array.isArray(p.verses)&&p.verses.length>0;
-      if(!ref&&(hasText||hasVerses))return{ok:false,error:'A Scripture reference is required to verify the selected Bible translation'};
-      if(ref){
-        const expected=resolve(ref,translation);
-        if(!expected)return{ok:false,error:'Reference is not available in the selected Bible translation'};
-        if(typeof p.text!=='string'||p.text!==expected.text)
-          return{ok:false,error:'Presentation text does not match the selected Bible translation'};
-        if(p.verses!=null){
-          if(!Array.isArray(p.verses)||p.verses.length!==expected.verses.length||
-            p.verses.some((verse,index)=>!verse||Number(verse.n)!==expected.verses[index].n||String(verse.text||'')!==expected.verses[index].text))
-            return{ok:false,error:'Presentation verses do not match the selected Bible translation'};
+      if(isSlide){
+        if(!String(p.title||'').trim()&&!hasText)return{ok:false,error:'A sermon slide needs a title or body'};
+        /* A sermon point's body is authored slide copy, not Bible text. Validate
+           an optional Scripture citation exists, but never compare the body to it. */
+        if(ref&&!resolve(ref,translation))return{ok:false,error:'Reference is not available in the selected Bible translation'};
+      }else{
+        if(!ref&&(hasText||hasVerses))return{ok:false,error:'A Scripture reference is required to verify the selected Bible translation'};
+        if(ref){
+          const expected=resolve(ref,translation);
+          if(!expected)return{ok:false,error:'Reference is not available in the selected Bible translation'};
+          if(typeof p.text!=='string'||p.text!==expected.text)
+            return{ok:false,error:'Presentation text does not match the selected Bible translation'};
+          if(p.verses!=null){
+            if(!Array.isArray(p.verses)||p.verses.length!==expected.verses.length||
+              p.verses.some((verse,index)=>!verse||Number(verse.n)!==expected.verses[index].n||String(verse.text||'')!==expected.verses[index].text))
+              return{ok:false,error:'Presentation verses do not match the selected Bible translation'};
+          }
+          for(const [field,value] of Object.entries({book:expected.book,chapter:expected.chapter,verse:expected.verse,verseEnd:expected.verseEnd}))
+            if(p[field]!=null&&Number(p[field])!==value)return{ok:false,error:'Presentation position does not match its Scripture reference'};
+          if(p.label!=null&&String(p.label)!==expected.label)return{ok:false,error:'Presentation label does not match its Scripture reference'};
         }
-        for(const [field,value] of Object.entries({book:expected.book,chapter:expected.chapter,verse:expected.verse,verseEnd:expected.verseEnd}))
-          if(p[field]!=null&&Number(p[field])!==value)return{ok:false,error:'Presentation position does not match its Scripture reference'};
-        if(p.label!=null&&String(p.label)!==expected.label)return{ok:false,error:'Presentation label does not match its Scripture reference'};
       }
       /* book 0 is Genesis, so only chapter/verse are strictly 1-based */
       const pos=v=>(Number.isFinite(+v)&&+v>=1)?+v:null;

@@ -109,6 +109,7 @@ assert(html.includes('/reading-plans.js')&&html.indexOf('/reading-plans.js')<htm
 assert(html.includes('/voice.js'),'index.html must load voice.js');
 assert(html.includes('/premium.js'),'index.html must load premium.js');
 assert(html.indexOf('/bible-ref.js')<html.indexOf('/app.js'),'bible-ref.js must load before app.js');
+assert(html.indexOf('/presenter-state.js')<html.indexOf('/app.js'),'presenter-state.js must load before app.js');
 assert(swSrc0.includes('/bible-ref.js')&&swSrc0.includes('/voice.js')&&swSrc0.includes('/premium.js'),'the service worker must precache the reference, voice, and premium modules');
 assert(swSrc0.includes('/devotionals.js'),'the service worker must precache the devotionals bundle');
 assert(swSrc0.includes('/reading-plans.js'),'the service worker must precache the reading-plan schedule');
@@ -129,6 +130,7 @@ for(const phrase of ['wrong mic','Voicemeeter','https://','localhost','vMix','OB
 const voiceSrc=fs.readFileSync(path.join(pub,'voice.js'),'utf8');
 assert(voiceSrc.includes('FUSE_MS=350')&&voiceSrc.includes('CHAPTER_HOLD_MS=1100'),'Voice Scripture lock fuse timings missing');
 assert(voiceSrc.includes('dispatchKeys')&&voiceSrc.includes('dispatchKeys.add(key)'),'Voice dedupe key must lock at dispatch time');
+assert(voiceSrc.includes('id=\"voiceMode\"')&&voiceSrc.includes('settings.mode===\'suggest\'')&&voiceSrc.includes('settings.mode===\'auto\''),'Voice Preacher Mode must expose Off/Suggest/Auto follow modes');
 const serverSrc1=fs.readFileSync(path.join(root,'server.js'),'utf8');
 assert(serverSrc1.includes("require('./public/bible-ref.js')"),'server.js must use the shared reference engine');
 /* Voice Preacher Mode needs the microphone for THIS origin only */
@@ -159,13 +161,14 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.18','package.json version');
+assert.equal(pkg.version,'1.3.0','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
 /* service worker must never serve a cached verse to the live projector */
 const sw=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 assert(sw.includes('/present')&&sw.includes('network only'),'service worker must treat /present as network-only');
+assert(sw.includes('/presenter-state.js'),'service worker must precache the presenter state module');
 
 /* the presenter must not fall back to a code-less, localhost-only display URL */
 assert(!/window\.open\('\/present'/.test(app),'presenter must open the LAN display URL with the service code');
