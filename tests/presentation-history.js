@@ -43,7 +43,7 @@ assert.equal(context.state.presentationHistory.length,40,'history is bounded to 
 assert.equal(context.state.presentationHistory[0].ref,'Psalm 45','new references appear first');
 assert(refreshed>0,'saving history refreshes the Ministry history panel when it is visible');
 
-assert(/if\(localDelivered\|\|hubDelivered\)recordPresentation\(payload\)/.test(app),
+assert(/if\(localDelivered\|\|hubDelivered\)\{[^}]*recordPresentation\(payload\)/.test(app),
   'only a locally or hub-delivered presentation is offered to the history recorder');
 assert(app.includes('Recent presentations')&&app.includes('Bible references sent to the audience display'),
   'Ministry Mode labels the recent Bible presentation history clearly');

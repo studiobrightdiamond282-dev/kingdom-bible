@@ -102,7 +102,7 @@ function googleButton(mount) {
             });
 
             setUser(data.user);
-            afterAuth(user);
+            await afterAuth(user);
           } catch (error) {
             if (!errorBox.parentNode) {
               host.append(errorBox);
@@ -187,6 +187,7 @@ async function verifyPendingPayment(){
       const d=await api('/api/payments/verify',{method:'POST',body:JSON.stringify({reference})});
       if(d.ok&&d.user){
         setUser(d.user);
+        try{await g.KingdomPremium?.onAuth?.(d.user)}catch(error){console.error('Could not refresh account details after payment',error)}
         try{history.replaceState(null,'',location.pathname+location.hash)}catch{}
         if(typeof toast==='function')toast('Subscription activated — thank you!','success');
       }
@@ -206,12 +207,13 @@ function close(){root().innerHTML=''}
    paywall instead of reaching the app. Hand control back to the shell and let
    the trial banner explain the plan; "View plans" stays one tap away on Profile.
    onAuth already tears down the welcome gate and repaints identity in app.js. */
-function afterAuth(u){
-  /* A missing cached user is not a sign-out. In particular, never let a stale
-     session probe turn the trial button into the app's explicit sign-out path. */
-  if(!u||typeof g.onAuth!=='function')return false;
+async function afterAuth(u){
+  /* app.js owns one callback registry: KingdomPremium.onAuth. Do not maintain a
+     second window.onAuth slot that can silently diverge from the shell. */
+  const notify=g.KingdomPremium?.onAuth;
+  if(!u||typeof notify!=='function')return false;
   setUser(u);
-  try{g.onAuth(u)}catch(error){console.error('Could not open the app after sign-in',error);return false}
+  try{const handled=await notify(u);if(handled===false)return false}catch(error){console.error('Could not open the app after sign-in',error);return false}
   try{close()}catch{}
   /* If Paystack returned here after the session expired during checkout, finish
      verification immediately after the customer signs back in. */
@@ -230,7 +232,8 @@ async function signOut(){
     return false;
   }
   setUser(null);
-  try{g.onAuth&&g.onAuth(null)}catch{}
+  try{localStorage.removeItem('kb.offlineAccount.v1')}catch{}
+  try{await g.KingdomPremium?.onAuth?.(null)}catch(error){console.error('Could not update the app after sign-out',error)}
   try{localStorage.removeItem('kb.lastEmail')}catch{}
   return true;
 }
@@ -275,7 +278,7 @@ function auth(mode){
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
     try{
       const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef})});
-      setUser(d.user);afterAuth(user);
+      setUser(d.user);await afterAuth(user);
     }catch(x){err.textContent=x.message}
   };
 }
@@ -324,7 +327,7 @@ function codeStep(email,message){
     if(pw!==root().querySelector('#codeConfirm').value){err.textContent='The two passwords do not match';return}
     try{
       const d=await api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email:root().querySelector('#codeEmail').value.trim(),code:root().querySelector('#codeValue').value,newPassword:pw})});
-      close();g.onPasswordReset&&g.onPasswordReset(d.message);
+      close();g.KingdomPremium?.onPasswordReset?.(d.message);
     }catch(x){err.textContent=x.message}
   };
 }

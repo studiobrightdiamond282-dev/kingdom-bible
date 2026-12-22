@@ -63,7 +63,7 @@ const htmlOnApi={status:200,json:false,body:null};
   ok('reader and ministry Previous controls use a visible left arrow',(app.match(/← Previous/g)||[]).length>=2);
   ok('cross-reference and trial-time icons are visible Unicode symbols',app.includes('↔</span>Cross refs')&&app.includes('⏳ <strong>'));
   ok('presenter preview wraps verse text with real curly quotation marks',/<blockquote>“\$\{esc\(cur\.text\)\}”<\/blockquote>/.test(app));
-  ok('live presenter-preview updates keep the same quotation marks',/el\.innerHTML=`<blockquote>“\$\{esc\(v\.text\)\}”<\/blockquote>/.test(app));
+  ok('live presenter-preview updates keep the same quotation marks while blanking hides the verse',app.includes('el.innerHTML=`${blank?')&&app.includes('<blockquote>“${esc(v.text)}”</blockquote>'));
   ok('audience stage wraps verse text with real curly quotation marks',/verseBox\.innerHTML=`<blockquote>“\$\{body\}”<\/blockquote>/.test(app));
   const nowCardRule=(styles.match(/\.live-now\{([^}]*)\}/)||[])[1]||'';
   const nowVerseRule=(styles.match(/\.live-now blockquote\{([^}]*)\}/)||[])[1]||'';
@@ -119,6 +119,7 @@ const htmlOnApi={status:200,json:false,body:null};
   ok('no fake dashed placeholder service code is rendered',!app.includes("'------'"));
   ok('the old misleading LAN message is gone',!/No LAN address found/.test(app));
   ok('the old "sync is ready" claim is conditional',/Audience display sync is ready':'Audience display syncs on this computer only'/.test(app));
+  ok('an invalid coded display stays locked and does not fetch public state',/if\(requestedCode\)\{hint\.textContent='Service code not recognised — display access denied';return\}/.test(app)&&!app.includes("fetch('/api/state')"));
 
   console.log('\n--- live ministry hub doorway (single-site design) ---');
   {

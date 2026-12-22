@@ -87,8 +87,10 @@ function check(name,fn){
   const html=fs.readFileSync(path.join(__dirname,'../public/index.html'),'utf8');
   const sw=fs.readFileSync(path.join(__dirname,'../public/sw.js'),'utf8');
   const css=fs.readFileSync(path.join(__dirname,'../public/styles.css'),'utf8');
-  check('hooks install events before the Bible fetch can delay page setup',()=>{
-    assert(app.indexOf('preparePwaInstall();')<app.indexOf("fetch('/data/books.json')"));
+  check('hooks install events before Bible-index loading can delay page setup',()=>{
+    const init=app.slice(app.indexOf('async function init()'),app.indexOf('function renderNav()'));
+    assert(init.indexOf('preparePwaInstall();')<init.indexOf('await ensureBooksLoaded()'));
+    assert(app.includes("fetch('/data/books.json')"),'the index loader uses the service-worker-cached URL');
     assert(html.indexOf('/pwa-install.js')<html.indexOf('/app.js'));
     assert(sw.includes("'/pwa-install.js'"));
   });
