@@ -1,9 +1,9 @@
 /* KINGDOM BIBLE — Voice Preacher Mode (premium, hands-free presentation)
    ------------------------------------------------------------------
-   The app listens to the preacher through the browser's speech recogniser
-   (Web Speech API). The moment a Bible reference is spoken — "the book of
-   John chapter one verse three" — the verse is resolved from the local
-   Scripture library and pushed to the audience display in milliseconds.
+   The app listens through the browser's speech recogniser (Web Speech API).
+   Recognised references are resolved against the local Bible library, then
+   handled according to the presenter's selected mode: transcript only, stage
+   for review, or send live. No AI API is involved.
    "Next verse", "previous verse", "blank screen", "show the verse" and
    "stop listening" work as spoken commands.
 
@@ -13,9 +13,8 @@
    - Speech capture needs a secure context (https:// or localhost). On a
      plain http:// LAN address the card explains that too.
    - Recognition accuracy belongs to the browser's speech service; we never
-     promise 100%. What IS guaranteed: a recognised reference is resolved
-     against the real canon (never hallucinated), and the confirm mode lets
-     an operator approve each verse before it reaches the projector.
+     promise 100%. Recognised references are resolved against the real canon,
+     never guessed. Suggest mode stages candidates; Auto mode sends them live.
 
    app.js provides the hooks (present / gotoVerse / next / prev / blank /
    show / notify) when Ministry Mode renders. All reference understanding
@@ -27,7 +26,10 @@ const LSV='kingdomVoice.v1';
 const LANGS=[['en-US','English (US)'],['en-GB','English (UK)'],['en-NG','English (Nigeria)'],['en-GH','English (Ghana)'],['en-ZA','English (South Africa)'],['en-IN','English (India)'],['en-AU','English (Australia)']];
 let hooks=null,rec=null,wantListen=false,starting=false,restartTimer=null;
 let finalTail='',pending={key:'',n:0},lastSent={key:'',at:0},entries=[],entrySeq=0;
-const settings=Object.assign({lang:'en-US',auto:true,tr:''},load());
+const savedSettings=load();
+const settings=Object.assign({lang:'en-US',tr:''},savedSettings);
+settings.mode=['off','suggest','auto'].includes(savedSettings.mode)?savedSettings.mode:(savedSettings.auto===false?'suggest':savedSettings.auto===true?'auto':'suggest');
+delete settings.auto;
 function load(){try{return JSON.parse(localStorage.getItem(LSV)||'{}')}catch{return{}}}
 function persist(){try{localStorage.setItem(LSV,JSON.stringify(settings))}catch{}}
 const $=s=>document.querySelector(s);
@@ -39,17 +41,17 @@ const notify=(m,t)=>{if(hooks&&hooks.notify)hooks.notify(m,t)};
 /* ---------- UI ---------- */
 function cardHtml(){
   if(!SR)return `<section class="card voice-card" id="voiceCard">
-    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Not available in this browser</span></div>
+    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — then choose whether to preview it or send it live.</p></div><span class="pill"><span class="status-dot off"></span> Not available in this browser</span></div>
     <div class="notice">This browser does not provide speech recognition. Open KINGDOM BIBLE in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on the ministry computer to use Voice Preacher Mode. Everything else keeps working here.</div>
   </section>`;
   if(!secure())return `<section class="card voice-card" id="voiceCard">
-    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Needs a secure page</span></div>
+    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — then choose whether to preview it or send it live.</p></div><span class="pill"><span class="status-dot off"></span> Needs a secure page</span></div>
     <div class="notice">Browsers only allow microphone access on a secure page. Open this app at <strong>https://</strong> (the public website) or on <strong>http://localhost:4173</strong> on the ministry computer — a plain <code>http://192.168…</code> LAN address cannot use the microphone. The phone remote and presenter control still work here.</div>
   </section>`;
   const listening=wantListen;
   return `<section class="card voice-card" id="voiceCard">
   <div class="section-head" style="margin:0 0 10px">
-    <div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>The app listens to the sermon and projects every Bible reference the moment it is spoken.</p></div>
+    <div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak naturally. Choose transcript-only, review suggestions in Preview, or follow Scripture references live.</p></div>
     <span class="pill ${listening?'premium-pill':''}" id="voiceStatus"><span class="status-dot${listening?'':' off'}"></span> ${listening?'Listening':'Ready'}</span>
   </div>
   <div class="voice-head">
@@ -68,7 +70,7 @@ function cardHtml(){
       <option value="web" ${settings.tr==='web'?'selected':''}>WEB</option>
     </select></div>
     <div class="field"><label>Accent / language</label><select id="voiceLang">${LANGS.map(l=>`<option value="${l[0]}" ${settings.lang===l[0]?'selected':''}>${l[1]}</option>`).join('')}</select></div>
-    <label class="voice-toggle"><input type="checkbox" id="voiceAuto" ${settings.auto?'checked':''}> Send to the display instantly (untick to approve each verse first)</label>
+    <div class="field"><label>Preacher follow mode</label><select id="voiceMode"><option value="off" ${settings.mode==='off'?'selected':''}>Off · transcript only</option><option value="suggest" ${settings.mode==='suggest'?'selected':''}>Suggest · stage for review</option><option value="auto" ${settings.mode==='auto'?'selected':''}>Auto · send live</option></select></div>
   </div>
   <div class="voice-log" id="voiceLog">${logHtml()}</div>
   <div class="notice" style="margin-top:12px">Your voice is processed by this browser’s speech service (Chrome and Edge may use their online recognisers while listening). KINGDOM BIBLE stores no audio and sends nothing to its own servers. Recognised references are resolved only against the real Bible text — never guessed.</div>
@@ -76,7 +78,7 @@ function cardHtml(){
 }
 function logHtml(){
   if(!entries.length)return '<div class="vlog">Detected references and commands will appear here.</div>';
-  return entries.map(e=>`<div class="vlog ${e.cls||''}">${e.icon||''}<span>${esc(e.msg)}</span>${e.hit?`<button class="secondary-btn small-btn" data-vsend="${e.id}">Send</button>`:''}${e.ms!=null?`<span class="t">${e.ms} ms</span>`:''}</div>`).join('');
+  return entries.map(e=>`<div class="vlog ${e.cls||''}">${e.icon||''}<span>${esc(e.msg)}</span>${e.hit?`<button class="secondary-btn small-btn" data-vsend="${e.id}">Send live</button>`:''}${e.ms!=null?`<span class="t">${e.ms} ms</span>`:''}</div>`).join('');
 }
 function addLog(msg,cls,ms,hit,icon){
   entries.unshift({id:++entrySeq,msg,cls,ms:ms==null?null:ms,hit:hit||null,icon:icon||''});
@@ -162,11 +164,12 @@ function onResult(e){
   else if(interim.trim())handleSegment(interim,false);
 }
 function handleSegment(text,isFinal){
-  if(!hooks||!g.KingdomRef)return;
+  if(!hooks||!g.KingdomRef||settings.mode==='off')return;
   if(isFinal){
     const cmd=g.KingdomRef.command(text);
     if(cmd)return runCommand(cmd);
   }
+  if(settings.mode==='off')return;
   const hit=g.KingdomRef.scan(text,hooks.books);
   if(!hit)return;
   if(hit.type==='verse'){
@@ -189,10 +192,14 @@ function handleSegment(text,isFinal){
   dispatch(hit,key);
 }
 function dispatch(hit,key){
-  if(!settings.auto){
-    lastSent={key,at:Date.now()};
+  lastSent={key,at:Date.now()};
+  if(settings.mode==='off')return;
+  if(settings.mode==='suggest'&&hooks.suggest){
     const label=hit.ctx?('verse '+hit.verse+(hit.verseEnd?'-'+hit.verseEnd:'')):(g.KingdomRef.format(hit,hooks.books)||'reference');
-    addLog('Heard “'+label+'” — approve to send',' ',null,hit,'');
+    Promise.resolve(hooks.suggest(hit,settings.tr)).then(v=>{
+      if(v&&v.ref)addLog(v.ref+' staged in Preview — review before live','hit',null,hit,'◇');
+      else addLog('Heard “'+label+'” but could not prepare a passage','miss');
+    }).catch(()=>addLog('Could not prepare the detected passage','miss'));
     return;
   }
   fire(hit,key);
@@ -204,7 +211,8 @@ function fire(hit,key){
       lastSent={key:key||'',at:Date.now()};
       pending={key:'',n:0};
       const ms=Math.round(((g.performance&&performance.now)?performance.now():Date.now())-started);
-      addLog(v.ref+' sent to the display','hit',ms,null,'▣');
+      if(v.failed)addLog(v.ref+' was not sent — check the live session','miss',ms);
+      else addLog(v.staged?v.ref+' staged — output is held':v.ref+' sent to the display','hit',ms,null,v.staged?'◇':'▣');
     }else addLog('Heard a reference but it is outside this chapter — nothing was sent','miss');
   };
   const p=hit.ctx?hooks.gotoVerse(hit.verse,hit.verseEnd,settings.tr):hooks.present(hit,settings.tr);
@@ -215,7 +223,10 @@ function runCommand(cmd){
   const label={next:'Next verse',prev:'Previous verse',blank:'Screen blanked',show:'Verse restored'}[cmd];
   const fn={next:hooks.next,prev:hooks.prev,blank:hooks.blank,show:hooks.show}[cmd];
   if(!fn)return;
-  Promise.resolve(fn()).then(()=>addLog(label+' (voice command)','hit',null,null,'◆')).catch(()=>{});
+  Promise.resolve(fn()).then(()=>{
+    const held=hooks.isHeld&&hooks.isHeld();
+    addLog(held?label+' staged in Preview — output is held':label+' (voice command)','hit',null,null,held?'◇':'◆');
+  }).catch(()=>{});
 }
 
 /* ---------- wiring (called every time Ministry Mode renders) ---------- */
@@ -225,7 +236,7 @@ function bind(h){
   if(mic)mic.onclick=()=>{wantListen?stop():start()};
   const tr=$('#voiceTr');if(tr)tr.onchange=e=>{settings.tr=e.target.value;persist()};
   const lang=$('#voiceLang');if(lang)lang.onchange=e=>{settings.lang=e.target.value;persist();if(wantListen){/* apply the new language live */if(rec){try{rec.onend=null;rec.stop()}catch{}rec=null}spin()}};
-  const auto=$('#voiceAuto');if(auto)auto.onchange=e=>{settings.auto=!!e.target.checked;persist()};
+  const mode=$('#voiceMode');if(mode)mode.onchange=e=>{settings.mode=e.target.value;persist();addLog('Preacher follow mode: '+({off:'transcript only',suggest:'stage for review',auto:'send live'}[settings.mode]||settings.mode),'')};
   const logEl=$('#voiceLog');
   if(logEl)logEl.onclick=e=>{
     const b=e.target.closest('[data-vsend]');if(!b)return;

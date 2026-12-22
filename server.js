@@ -5,7 +5,7 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const REF=require('./public/bible-ref.js');
 const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.0';
+const APP='KINGDOM BIBLE',VERSION='1.3.0';
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 const THEMES=['royal','dark','light','transparent','sunset','noir'];
 const TRANSLATIONS=['kjv','asv','web'];
@@ -88,7 +88,7 @@ function baseUrl(){const a=sortedAddresses();return a.length?'http://'+a[0]+':'+
 
 /* ---------- Live service session (shared by display + phones) ---------- */
 const session={code:null,pinHash:null,createdAt:0,listeners:new Set(),remoteCount:0};
-const state={presentation:{ref:'',label:'',text:'',verses:[],translation:'kjv',theme:'royal',church:'',blank:true,ts:0},timer:null};
+const state={presentation:{kind:'scripture',title:'',ref:'',label:'',text:'',verses:[],translation:'kjv',theme:'royal',church:'',blank:true,ts:0},timer:null,hold:false};
 
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex').toUpperCase();
 function newCode(){const A='ACDEFGHJKLMNPQRTUVWXY34679';let c='';const b=crypto.randomBytes(6);for(let i=0;i<6;i++)c+=A[b[i]%A.length];return c}
@@ -107,7 +107,7 @@ function startSession(pin){
 
 /* The service code is a LAN-wide secret: it is what lets a phone drive the projector.
    Only code-authenticated routes may ever echo it back. */
-function snapshot(includeCode){return{presentation:state.presentation,timer:state.timer,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()}}
+function snapshot(includeCode){return{presentation:state.presentation,timer:state.timer,hold:state.hold,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()}}
 function broadcast(type,payload){
   const frame='event: '+type+'\ndata: '+JSON.stringify(payload)+'\n\n';
   for(const res of session.listeners){try{res.write(frame)}catch{session.listeners.delete(res)}}
@@ -116,6 +116,14 @@ function broadcast(type,payload){
 /* Apply one remote/display action to the shared state. */
 function applyAction(a){
   if(!a||typeof a!=='object')return{ok:false,error:'Invalid action'};
+  if(a.type==='hold'){
+    state.hold=!!a.hold;
+    const value={hold:state.hold,ts:Date.now()};
+    broadcast('hold',value);
+    return{ok:true,hold:state.hold};
+  }
+  if(state.hold&&['presentation','blank','next','prev'].includes(a.type))
+    return{ok:false,error:'Live output is on hold. Resume it from Presenter Control before sending changes.'};
   switch(a.type){
     case 'presentation':{
       const p=a.payload||{};
@@ -123,8 +131,10 @@ function applyAction(a){
       const pos=v=>(Number.isFinite(+v)&&+v>=1)?+v:null;
       const book=v=>(Number.isFinite(+v)&&+v>=0&&+v<booksList().length)?+v:null;
       state.presentation={
+        kind:p.kind==='slide'?'slide':'scripture',
+        title:String(p.title||'').slice(0,180),
         ref:String(p.ref||'').slice(0,80),
-        label:String(p.label||p.ref||'').slice(0,120),
+        label:String(p.label||p.title||p.ref||'').slice(0,120),
         text:String(p.text||'').slice(0,4000),
         verses:Array.isArray(p.verses)?p.verses.slice(0,MAX_VERSES).map(v=>({n:v.n,text:String(v.text||'').slice(0,1000)})):[],
         /* position is kept so next/prev can walk the canon */
@@ -157,7 +167,7 @@ function applyAction(a){
       if(v>chs[ch-1].length){if(ch>=bk.chapters){if(bi===list.length-1)return{ok:false,error:'End of Bible'};bi++;ch=1}else ch++;v=1}
       const r=resolve(list[bi].name+' '+ch+':'+v,cur.translation);
       if(!r)return{ok:false,error:'Cannot advance'};
-      state.presentation={...cur,...r,blank:false,ts:Date.now()};
+      state.presentation={...cur,...r,kind:'scripture',title:'',blank:false,ts:Date.now()};
       broadcast('presentation',state.presentation);
       return{ok:true};
     }

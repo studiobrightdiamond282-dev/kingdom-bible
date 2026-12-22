@@ -42,6 +42,19 @@ assert(html.includes('/bible-ref.js'),'index.html must load bible-ref.js');
 assert(html.includes('/voice.js'),'index.html must load voice.js');
 assert(html.indexOf('/bible-ref.js')<html.indexOf('/app.js'),'bible-ref.js must load before app.js');
 assert(swSrc0.includes('/bible-ref.js')&&swSrc0.includes('/voice.js'),'the service worker must precache the reference engine and voice module');
+assert(fs.existsSync(path.join(pub,'presenter-state.js')),'Missing presenter-state.js (local presenter queue/history)');
+assert(html.includes('/presenter-state.js')&&html.indexOf('/presenter-state.js')<html.indexOf('/app.js'),'index.html must load presenter-state.js before app.js');
+assert(swSrc0.includes('/presenter-state.js'),'the service worker must precache presenter-state.js');
+assert(app.includes('KingdomPresenterState.publish')&&app.includes('KingdomPresenterState.enqueue'),'preview/live state and queue must use the tested presenter-state module');
+assert(app.includes('id="publishPreview"')&&app.includes('id="holdOutput"'),'Ministry Mode needs explicit Go Live and Hold controls');
+assert(app.includes("p.kind==='slide'")&&app.includes('presentation-slide-copy'),'the audience display must render local sermon slides as well as Scripture');
+assert(app.includes('id="importOutline"')&&app.includes('openOutlineImport'),'Ministry Mode needs the local sermon-outline workflow');
+const serverSrc2=fs.readFileSync(path.join(root,'server.js'),'utf8');
+assert(serverSrc2.includes("a.type==='hold'")&&serverSrc2.includes("state.hold&&['presentation','blank','next','prev']"),'the live hub must enforce output hold for every presentation input');
+const remoteSrc2=fs.readFileSync(path.join(pub,'remote.js'),'utf8');
+assert(remoteSrc2.includes("addEventListener('hold'")&&remoteSrc2.includes('setOutputHeld'),'phone remote must reflect and respect an active output hold');
+const voiceSrc=fs.readFileSync(path.join(pub,'voice.js'),'utf8');
+assert(voiceSrc.includes('id="voiceMode"')&&voiceSrc.includes("settings.mode==='suggest'"),'Voice Preacher Mode needs Off/Suggest/Auto follow modes');
 assert(app.includes('KingdomRef'),'app.js must use the shared reference engine');
 assert(app.includes('bindVoice')&&app.includes('getPassage'),'Voice Mode + passage resolution wiring missing');
 const serverSrc1=fs.readFileSync(path.join(root,'server.js'),'utf8');
@@ -71,7 +84,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.0','package.json version');
+assert.equal(pkg.version,'1.3.0','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 

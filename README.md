@@ -4,7 +4,14 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
-## New in v1.2
+## New in v1.3
+
+- **Presenter Console with separate Preview and On Air** — stage a Scripture or sermon point, then explicitly Go Live. Hold freezes the current audience output while the presenter prepares. The local Scripture queue and recent live history support service flow and remain on this device.
+- **Local sermon-point deck** — create title/body slides, attach a validated Scripture reference, preview or queue each point, and present it through the same audience display themes and auto-fit surface. Import plain text, Markdown, or JSON outlines locally (up to 100 KB). PowerPoint, PDF, Word, and image-file parsing are not supported by this importer.
+- **Voice Preacher follow modes** — Off (transcript only), Suggest (stage a detected reference for review), or Auto (send live). Recognition remains browser-provided; references are checked against the local Bible. No Arena API or paid AI service is used.
+- The phone remote and live hub now preserve text-only sermon-slide payloads as well as Scripture frames.
+
+## Included in v1.2
 
 - **Shared Scripture reference engine** (`public/bible-ref.js`) used by the reader, Search,
   Ministry Mode, the phone remote (via `server.js`) and Voice Preacher Mode. It understands
@@ -13,11 +20,11 @@ A premium, local-first Progressive Web App for Bible reading, Scripture study, p
   (“the book of John chapter number one verse three”). Matching runs in strict-first tiers:
   exact → prefix → subsequence → edit distance. This removes the "Reference not found"
   regression: the old parser accepted only an exact book name with a colon.
-- **Voice Preacher Mode (premium, hands-free)** in Ministry Mode: the app listens to the
-  sermon and projects every spoken Bible reference to the audience display within
-  milliseconds of recognition. Spoken commands: “next verse”, “previous verse”,
-  “blank screen”, “show the verse”, “stop listening”. Includes live transcript, per-verse
-  latency readout, instant-send or approve-first mode, translation and accent settings.
+- **Voice Preacher Mode (hands-free)** in Ministry Mode: the app listens to the
+  sermon and can stage or send detected Bible references. Spoken commands: “next verse”,
+  “previous verse”, “blank screen”, “show the verse”, “stop listening”. Includes a live
+  transcript, per-verse latency readout, Off/Suggest/Auto follow modes, translation and
+  accent settings.
   - Needs Chrome or Edge (Web Speech API) and a secure page (`https://` or
     `http://localhost:4173`). A plain `http://192.168…` LAN address cannot access the
     microphone — the card explains this honestly instead of failing silently.
@@ -75,6 +82,11 @@ verse stays projector-large, that the previous 18px floor really did overflow a 
 chapter, and that resizing a vMix input re-fits the text.
 
 ## Phone remote + vMix
+
+**Hold behavior** — Hold is shared by the local hub. While it is active, the audience frame is
+frozen and paired-phone send, blank, and Scripture-navigation controls are paused. Stage new
+content in Preview, then use **Go Live** to release the hold and publish it. The local sermon
+deck and queue remain on the presenter device; they are not cloud-synced.
 
 Open **Ministry Mode**. The server runs a **live service session**, so a phone on the same
 Wi-Fi can drive the audience display.
@@ -251,7 +263,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.0 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.0 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

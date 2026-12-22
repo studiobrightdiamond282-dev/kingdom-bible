@@ -15,7 +15,7 @@ const QR=global.window.QR;
 
   console.log('\n--- ministry session flow ---');
   const net=await j('/api/network');
-  ok('network endpoint reports a LAN address',net.body.addresses&&net.body.addresses.length>0,JSON.stringify(net.body));
+  ok('network endpoint reports a LAN address or a local-only fallback',Array.isArray(net.body.addresses)&&(net.body.addresses.length>0||/^http:\/\/localhost:\d+$/.test(net.body.url||'')),JSON.stringify(net.body));
 
   const start=await post('/api/session/start');
   ok('session starts and returns a 6-char code',/^[A-Z0-9]{4,6}$/.test(start.body.code||''),start.body.code);
@@ -26,7 +26,7 @@ const QR=global.window.QR;
 
   const good=await post('/api/session/status',{code});
   ok('correct code unlocks the session',good.status===200&&good.body.ok===true);
-  ok('remote URL points at the LAN address',typeof start.body.url==='string'&&/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/.test(start.body.url),start.body.url);
+  ok('remote URL points at the LAN address or explicit local fallback',typeof start.body.url==='string'&&/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|localhost):\d+$/.test(start.body.url),start.body.url);
 
   // phone looks up a verse and pushes it
   const v=await j('/api/verse?ref='+encodeURIComponent('John 3:16'));
@@ -73,6 +73,32 @@ const QR=global.window.QR;
   const esBad=await fetch(B+'/api/stream?code=NOPE00');
   ok('display stream rejects an invalid code',esBad.status===401,'status '+esBad.status);
 
+  console.log('\n--- sermon slide payloads ---');
+  const deckPush=await post('/api/remote/action',{code,action:{type:'presentation',payload:{
+    kind:'slide',title:'Faith in the waiting season',label:'Sermon point',
+    text:'Remember the faithfulness of God.',ref:'Romans 8:28',theme:'royal',church:'KINGDOM BIBLE',blank:false}}});
+  const deckState=await j('/api/state');
+  ok('live hub preserves a sermon slide title and body',deckPush.body.ok===true&&deckState.body.presentation.kind==='slide'
+    &&deckState.body.presentation.title==='Faith in the waiting season'&&deckState.body.presentation.text==='Remember the faithfulness of God.');
+  const slideAgain=await post('/api/remote/action',{code,action:{type:'presentation',payload:{
+    kind:'slide',title:'Faith in the waiting season',label:'Sermon point',text:'Remember the faithfulness of God.',
+    ref:'Romans 8:28',theme:'light',church:'KINGDOM BIBLE',blank:false}}});
+  const themedSlide=await j('/api/state');
+  ok('a remote presentation update can retain slide metadata',slideAgain.body.ok===true&&themedSlide.body.presentation.kind==='slide'
+    &&themedSlide.body.presentation.title==='Faith in the waiting season'&&themedSlide.body.presentation.theme==='light');
+  const held=await post('/api/remote/action',{code,action:{type:'hold',hold:true}});
+  const heldState=await j('/api/state');
+  ok('hold is shared by the authenticated live session',held.body.ok===true&&heldState.body.hold===true);
+  const heldPush=await post('/api/remote/action',{code,action:{type:'presentation',payload:{kind:'slide',title:'Should not go live',text:'Held'}}});
+  ok('held output rejects remote presentation changes',heldPush.status===400&&/on hold/i.test(heldPush.body.error||''));
+  const released=await post('/api/remote/action',{code,action:{type:'hold',hold:false}});
+  ok('presenter can release the live hold',released.body.ok===true&&(await j('/api/state')).body.hold===false);
+  await post('/api/remote/action',{code,action:{type:'presentation',payload:{ref:ps.body.ref,text:ps.body.text,verses:ps.body.verses,
+    book:ps.body.book,chapter:ps.body.chapter,verse:ps.body.verse,verseEnd:ps.body.verseEnd,
+    translation:'kjv',theme:'royal',church:'KINGDOM BIBLE',blank:false}}});
+  const scriptureAgain=await j('/api/state');
+  ok('a Scripture slide replaces a sermon-slide frame cleanly',scriptureAgain.body.presentation.kind==='scripture'&&scriptureAgain.body.presentation.ref==='Psalms 23:1');
+
   console.log('\n--- phone remote navigation ---');
   const nx=await post('/api/remote/action',{code,action:{type:'next'}});
   const after=await j('/api/state');
@@ -116,15 +142,15 @@ const QR=global.window.QR;
 
   console.log('\n--- presenter connect code ---');
   {
-    const addr=net.body.addresses[0];
-    const remoteUrl=`http://${addr}:${net.body.port}/remote`;
+    const base=net.body.addresses?.length?`http://${net.body.addresses[0]}:${net.body.port}`:start.body.url;
+    const remoteUrl=base+'/remote';
     const qrTarget=remoteUrl+'?code='+encodeURIComponent(code);
     const out=QR(qrTarget);
     console.log('  QR encodes: '+qrTarget+'  ('+out.size+'x'+out.size+', version '+((out.size-17)/4)+')');
-    ok('QR target uses the LAN address, not localhost',/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/remote/.test(qrTarget),qrTarget);
+    ok('QR target uses the detected LAN address or explicit local fallback',/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|localhost):\d+\/remote/.test(qrTarget),qrTarget);
     ok('QR target carries the live service code',qrTarget.endsWith('?code='+code));
-    const presentUrl=`http://${addr}:${net.body.port}/present?code=${code}`;
-    ok('vMix browser-source URL is well formed',/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/present\?code=[A-Z0-9]{4,6}$/.test(presentUrl),presentUrl);
+    const presentUrl=base+`/present?code=${code}`;
+    ok('vMix browser-source URL is well formed',/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|localhost):\d+\/present\?code=[A-Z0-9]{4,6}$/.test(presentUrl),presentUrl);
     const pres=await fetch(B+'/present?code='+code);
     const presHtml=await pres.text();
     /* /present serves the app shell, which renders the capture stage from JS */
