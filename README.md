@@ -4,6 +4,14 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.2.17
+
+- **Auth handoff preserves deep links.** Successful sign-in returns through the shell-owned callback and restores a valid route such as `#ministry` instead of always sending the reader to Home. The book index has a retry path and uses the exact service-worker-cached URL for offline startup.
+- **Device data is account-scoped.** Notes, prayers, bookmarks, history, and settings are stored under the active account identifier. Switching accounts saves and reloads separate namespaces; Clear local data removes only the current account’s data. Existing unassigned device data is preserved rather than silently assigned to the first account.
+- **Ministry controls reflect live state.** The blank action toggles blank/show, and the service timer persists start, pause, and reset locally and sends validated state to a code-authenticated live hub. Unauthenticated `/api/state` requests no longer expose a presentation or timer; the coded state response is non-cacheable.
+- **AI study uses the entitlement endpoint.** When the server reports that its provider is configured, the client calls the authenticated monthly-allowance API, escapes provider output, and shows the remaining allowance. Quota/session errors are explicit; a reader may choose the clearly labelled local study guide when quota is exhausted, and service errors are not presented as AI answers.
+- **PWA update and regression coverage.** The package, server, client, and service-worker versions are bumped together. Mocked account, auth, AI, Ministry blank/timer, and coded-state tests cover the new flows without touching real accounts or payments.
+
 ## New in v1.2.16
 
 - **One Ministry connection panel.** The static/offline Ministry view combines hub status, local startup guidance, and the live-hub link in one card instead of repeating the same doorway twice.
@@ -418,13 +426,11 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.16","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.17","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
-The service **code is never returned** from `/health`, `/api/network` or `/api/state` — only
-from routes authenticated with the code itself. Otherwise anyone on the church Wi-Fi could
-read the pairing code out of a discovery probe and hijack the projector.
+The service **code is never returned** from `/health`, `/api/network` or `/api/state`. `/api/state` also requires a valid service code and is sent with `Cache-Control: no-store`; unauthorized requests receive `401` without presentation or timer data. Otherwise anyone on the church Wi-Fi could read live ministry state or the pairing code from a public probe.
 
 ## Hub detection (why the website cannot run a service)
 
@@ -470,7 +476,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.16 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.2.17 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

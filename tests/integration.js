@@ -3,8 +3,8 @@ const fs=require('fs'),path=require('path');
 const KingdomRef=require('../public/bible-ref.js');
 const books=require('../public/data/books.json').books;
 const {createVoiceHarness}=require('./voice-harness');
-const B='http://localhost:'+(process.env.PORT||4173);
-const j=async(p,o)=>{const r=await fetch(B+p,o);let d={};try{d=await r.json()}catch{}return{status:r.status,body:d}};
+const B='http://localhost:'+(process.env.PORT||4173);let stateCode='';
+const j=async(p,o)=>{if(p==='/api/state'&&stateCode)p+='?code='+encodeURIComponent(stateCode);const r=await fetch(B+p,o);let d={};try{d=await r.json()}catch{}return{status:r.status,body:d,headers:r.headers}};
 const post=(p,b)=>j(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const waitForPresentation=async predicate=>{
@@ -33,6 +33,14 @@ const QR=global.window.QR;
   const start=await post('/api/session/start');
   ok('session starts and returns a service code',/^[A-Z0-9]{4,6}$/.test(start.body.code||''),start.body.code);
   const code=start.body.code;
+  const publicState=await j('/api/state');
+  ok('unauthenticated clients cannot read live presentation or timer state',publicState.status===401&&publicState.body.presentation===undefined&&publicState.body.timer===undefined);
+  ok('state responses are not cacheable',publicState.headers.get('cache-control')==='no-store');
+  const wrongPublicState=await j('/api/state?code=WRONG1');
+  ok('an invalid service code cannot read live state',wrongPublicState.status===401&&wrongPublicState.body.presentation===undefined);
+  stateCode=code;
+  const privateState=await j('/api/state');
+  ok('a valid service code can read state without returning the code itself',privateState.status===200&&privateState.body.presentation&&privateState.body.session.code===null&&privateState.headers.get('cache-control')==='no-store');
 
   const bad=await post('/api/session/status',{code:'WRONG1'});
   ok('wrong code is rejected with 401',bad.status===401,'status '+bad.status);
@@ -74,6 +82,19 @@ const QR=global.window.QR;
 
   const st=await j('/api/state');
   ok('display state reflects the pushed verse',st.body.presentation&&st.body.presentation.ref==='John 3:16',st.body.presentation&&st.body.presentation.ref);
+
+  console.log('\n--- service timer sync ---');
+  const timerStarted=await post('/api/remote/action',{code,action:{type:'timer',payload:{running:true,startedAt:Date.now()-1200,elapsedMs:0}}});
+  const timerState=(await j('/api/state')).body.timer;
+  ok('timer start state is synced to the coded hub snapshot',timerStarted.status===200&&timerState.running===true&&Number.isFinite(timerState.startedAt));
+  const timerPaused=await post('/api/remote/action',{code,action:{type:'timer',payload:{running:false,startedAt:null,elapsedMs:5000}}});
+  const pausedState=(await j('/api/state')).body.timer;
+  ok('timer pause preserves elapsed time and stops the hub clock',timerPaused.status===200&&pausedState.running===false&&pausedState.startedAt===null&&pausedState.elapsedMs===5000);
+  const timerReset=await post('/api/remote/action',{code,action:{type:'timer',payload:{running:false,startedAt:null,elapsedMs:0}}});
+  const resetState=(await j('/api/state')).body.timer;
+  ok('timer reset syncs a stopped zero state',timerReset.status===200&&resetState.running===false&&resetState.elapsedMs===0);
+  const invalidTimer=await post('/api/remote/action',{code,action:{type:'timer',payload:{running:'yes',startedAt:0,elapsedMs:-1}}});
+  ok('hub rejects malformed timer state',invalidTimer.status===400&&invalidTimer.body.error==='Invalid timer state');
 
   console.log('\n--- Voice Preacher Mode through the live hub ---');
   const liveAction=async action=>{

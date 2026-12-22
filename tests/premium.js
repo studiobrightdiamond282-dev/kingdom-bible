@@ -13,8 +13,9 @@ async function request(p,o={}){const r=await fetch(base+p,{...o,headers:{'conten
 async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/health');if(x.ok)return}catch{}await wait(50)}throw Error('premium test server did not start')}
 (async()=>{try{
   await ready();
-  const cfg=await request('/api/premium/config');assert.equal(cfg.body.trialDays,30);assert.deepStrictEqual(Object.fromEntries(cfg.body.plans.map(p=>[p.id,p.price])),{silver:2500,gold:5000,premium:10000,unlimited:20000},'monthly plan prices remain unchanged');assert(cfg.body.plans.every(p=>p.period==='month'),'all subscription tiers remain monthly');assert.equal(cfg.body.referral.signupNaira,100);assert.equal(cfg.body.paystackReady,false,'checkout must report missing Paystack keys instead of appearing live');assert.equal(cfg.body.paystackPublicKey,'','an unpaired public key is not exposed');assert.equal(cfg.body.passwordResetEmailEnabled,false,'email recovery is disabled until a verified sender is configured');
+  const cfg=await request('/api/premium/config');assert.equal(cfg.body.trialDays,30);assert.deepStrictEqual(Object.fromEntries(cfg.body.plans.map(p=>[p.id,p.price])),{silver:2500,gold:5000,premium:10000,unlimited:20000},'monthly plan prices remain unchanged');assert(cfg.body.plans.every(p=>p.period==='month'),'all subscription tiers remain monthly');assert.equal(cfg.body.referral.signupNaira,100);assert.equal(cfg.body.paystackReady,false,'checkout must report missing Paystack keys instead of appearing live');assert.equal(cfg.body.paystackPublicKey,'','an unpaired public key is not exposed');assert.equal(cfg.body.passwordResetEmailEnabled,false,'email recovery is disabled until a verified sender is configured');assert.equal(cfg.body.aiReady,false,'the public config must report AI availability without exposing the provider key');
   const a=await request('/api/auth/register',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',name:'A'})});assert.equal(a.r.status,201);assert(a.body.user.trialEndsAt);assert(a.cookie);
+  const aiUnavailable=await request('/api/ai/ask',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({question:'Explain John 3:16'})});assert.equal(aiUnavailable.r.status,503,'the AI route must fail closed without a configured provider');assert.equal(aiUnavailable.body.error,'AI_API_KEY is not configured on the server');
   const storedTrial=JSON.parse(fs.readFileSync(store,'utf8')).users.find(user=>user.id===a.body.user.id);
   assert.equal(storedTrial.trialEndsAt-storedTrial.trialStartedAt,30*86400000,'new accounts receive the full 30-day free month');
   const checkoutOff=await request('/api/payments/initialize',{method:'POST',headers:{cookie:a.session},body:JSON.stringify({plan:'silver'})});assert.equal(checkoutOff.r.status,503,'checkout without real Paystack keys must fail closed');assert.match(checkoutOff.body.error,/Paystack checkout needs both a public key and a server-side secret key/);
@@ -148,9 +149,9 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   const cardBuf=Buffer.from(await card.arrayBuffer());
   assert.equal(cardBuf.readUInt32BE(16),1200,'share card width must match og:image:width');
   assert.equal(cardBuf.readUInt32BE(20),630,'share card height must match og:image:height');
-  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.16');
+  const poster=await fetch(base+'/assets/kingdom-bible-product-preview.jpg?v=1.2.17');
   assert.equal(poster.headers.get('content-type'),'image/jpeg','the Render hub must serve the demo poster with its image MIME type');
-  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.16',{headers:{range:'bytes=0-63'}});
+  const media=await fetch(base+'/assets/kingdom-bible-product-preview.mp4?v=1.2.17',{headers:{range:'bytes=0-63'}});
   assert.equal(media.status,206,'the Render hub must support byte-range video playback');
   assert.equal(media.headers.get('content-type'),'video/mp4');
   assert.equal(media.headers.get('content-range').split('/')[0],'bytes 0-63');
@@ -343,15 +344,16 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
       'sign-in must not open the plan screen immediately after authenticating');
     assert(!/user=d\.user;g\.onAuth&&g\.onAuth\(user\);account\(\)/.test(prem.split('googleButton')[1]||''),
       'Google sign-in must not open the plan screen either');
-    assert(/function afterAuth\(u\)\{[\s\S]{0,400}g\.onAuth\(u\)[\s\S]{0,120}close\(\)/.test(prem),
-      'afterAuth must hand a valid account back to the shell and close the modal');
-    assert(/if\(!u\|\|typeof g\.onAuth!==\x27function\x27\)return false/.test(prem),
+    assert(/async function afterAuth\(u\)\{[\s\S]{0,450}g\.KingdomPremium\?\.onAuth[\s\S]{0,320}close\(\)/.test(prem),
+      'afterAuth must await the shell-owned account callback before closing the modal');
+    assert(/if\(!u\|\|typeof notify!==\x27function\x27\)return false/.test(prem),
       'an empty cached user must not be mistaken for an explicit sign-out');
     assert(authFix.includes('revision !== (Number(window.__kbAccountRevision) || 0)')&&authFix.includes('window.__kbAuthKnown'),
       'fallback account lookups must not overwrite a newer sign-in');
     assert(authFix.includes('if (u === undefined) { revalidate(n - 1); return; }'),
       'an unresolved account lookup must not be converted into a signed-out update');
-    assert(/navigate\('home',true\)/.test(app),'a completed sign-in must navigate to Home');
+    assert(/function routeFromHash\(hash=location\.hash\.slice\(1\)\)/.test(app),'post-auth routing must accept the current deep-link hash');
+    assert(/navigate\(routeFromHash\(\),true\)/.test(app),'a completed sign-in must preserve a valid deep link instead of always returning Home');
     /* Signing in lands people on the plan screen, so that screen must offer an explicit
        way back into the app — otherwise a free trial feels like a paywall with no exit.
        It reuses afterAuth on purpose: one tested path, not a second one that can drift. */
@@ -382,7 +384,7 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
        shell handler: sign-in could not clear the gate and sign-out did not restore it. */
     const applyLine=(app.split('function applyAccount')[1]||'').split('\n').find(l=>/accountState=u\?/.test(l))||'';
     assert(!/KingdomPremium\.onAuth/.test(applyLine),'applyAccount must not overwrite KingdomPremium.onAuth');
-    assert(/if\(!u\)\{applyAccount\(null\)[\s\S]{0,180}showSignInGate\(\)/.test(app),'a sign-out must clear the account and restore the blocking gate');
+    assert(/if\(!u\)\{[\s\S]{0,260}applyAccount\(null\)[\s\S]{0,180}showSignInGate\(\)/.test(app),'a sign-out must clear the account and restore the blocking gate');
     assert(/id="profileSignOut"/.test(app),'Profile must render a sign-out button');
     assert(/profileSignOut[\s\S]{0,200}signOut\?\.\(\)/.test(app),'the Profile sign-out button must call KingdomPremium.signOut');
     assert(/shareApp,signOut,supportText/.test(prem),'premium.js must export signOut');

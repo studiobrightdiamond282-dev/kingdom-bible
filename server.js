@@ -9,7 +9,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.2.16';
+const APP='KINGDOM BIBLE',VERSION='1.2.17';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -162,7 +162,11 @@ const state={presentation:{ref:'',label:'',text:'',verses:[],translation:'kjv',t
 
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex').toUpperCase();
 function newCode(){const A='ACDEFGHJKLMNPQRTUVWXY34679';let c='';const b=crypto.randomBytes(6);for(let i=0;i<6;i++)c+=A[b[i]%A.length];return c}
-function codeValid(c){return session.code&&hash(c)===session.pinHash}
+function codeValid(c){
+  if(!session.code||!session.pinHash)return false;
+  const supplied=Buffer.from(hash(c),'hex'),expected=Buffer.from(session.pinHash,'hex');
+  return supplied.length===expected.length&&crypto.timingSafeEqual(supplied,expected);
+}
 
 /* A code may be derived from a 4–6 char PIN or generated automatically. */
 function startSession(pin){
@@ -229,7 +233,12 @@ function applyAction(a){
       return{ok:true};
     }
     case 'timer':{
-      state.timer=a.payload&&typeof a.payload==='object'?{...a.payload,ts:Date.now()}:null;
+      if(a.payload==null){state.timer=null;broadcast('timer',null);return{ok:true}}
+      const timer=a.payload;
+      if(typeof timer!=='object'||Array.isArray(timer)||typeof timer.running!=='boolean')return{ok:false,error:'Invalid timer state'};
+      const elapsedMs=Number(timer.elapsedMs),startedAt=timer.running?Number(timer.startedAt):null;
+      if(!Number.isFinite(elapsedMs)||elapsedMs<0||elapsedMs>30*24*60*60*1000||(timer.running&&(!Number.isFinite(startedAt)||startedAt<0)))return{ok:false,error:'Invalid timer state'};
+      state.timer={running:timer.running,startedAt:timer.running?Math.min(Date.now(),Math.floor(startedAt)):null,elapsedMs:Math.floor(elapsedMs),ts:Date.now()};
       broadcast('timer',state.timer);
       return{ok:true};
     }
@@ -738,7 +747,7 @@ async function settlePayment(reference,verified){
   if(u.referredBy&&!u.referralRewarded){const ref=premiumStore.users.find(x=>x.referralCode===u.referredBy&&x.id!==u.id);if(ref){addWallet(ref,Math.round(tx.amount*.1),'commission','10% first-payment referral commission',{fromUser:u.id,reference});u.referralRewarded=true;}}
   savePremiumStore();audit('payment.success',u.id,{reference,plan:tx.plan,amount:tx.amount});return tx;
 }
-function premiumPublic(){const payment=paystackCredentials();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,passwordResetEmailEnabled:passwordResetEmailEnabled(),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
+function premiumPublic(){const payment=paystackCredentials();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,aiReady:!!PREMIUM_CONFIG.aiApiKey,passwordResetEmailEnabled:passwordResetEmailEnabled(),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
 
 /* ---------- HTTP server ---------- */
 const server=http.createServer(async(req,res)=>{
@@ -1159,7 +1168,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,{ok:true,code,url:baseUrl(),addresses:sortedAddresses()});
     }
     if(p==='/api/session/status'&&req.method==='POST'){
-      const b=await body(req);
+      const b=await body(req);res.setHeader('Cache-Control','no-store');
       if(!codeValid(b.code))return json(res,401,{ok:false,error:'Incorrect service code'});
       session.remoteCount=Math.max(1,session.remoteCount);
       return json(res,200,Object.assign({ok:true},snapshot(true)));
@@ -1181,10 +1190,15 @@ const server=http.createServer(async(req,res)=>{
       const list=booksList().map(b=>({name:b.name,abbr:b.abbr,chapters:b.chapters,aliases:b.aliases||[]}));
       return json(res,200,{ok:true,books:list});
     }
-    if(p==='/api/state'&&req.method==='GET')return json(res,200,Object.assign({ok:true},snapshot(false)));
+    if(p==='/api/state'&&req.method==='GET'){
+      const code=u.searchParams.get('code')||req.headers['x-kb-service-code'];
+      res.setHeader('Cache-Control','no-store');
+      if(!codeValid(code))return json(res,401,{ok:false,error:'A valid service code is required'});
+      return json(res,200,Object.assign({ok:true},snapshot(false)));
+    }
 
     if(p==='/api/stream'){
-      const b=u.searchParams.get('code');
+      const b=u.searchParams.get('code');res.setHeader('Cache-Control','no-store');
       if(!codeValid(b))return json(res,401,{ok:false,error:'Incorrect service code'});
       headers(res,'text/event-stream; charset=utf-8');
       res.write('retry: 3000\n\n');
