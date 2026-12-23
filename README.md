@@ -4,10 +4,174 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
-## New in v1.3
+## New in v1.3.0
 
-- **Daily Bible Quiz:** a date-stable, locally rotating challenge with exactly 20 unique questions (5 easy, 7 medium, 8 hard) drawn from a 60-question bank. Replays are unlimited; results include streak points, answer review with Bible references, local attempt history, and a preferred-name certificate users can download or share as a PNG.
-- **Seasonal KINGDOM BIBLE branding:** a custom Father Christmas hat treatment and Christmas colour ambience, followed by a 2027 celebration badge, fireworks presentation treatment, and date-matched favicon, touch icons, and PWA manifest. Seasonal artwork is bundled locally and works offline.
+- **Daily Bible Quiz:** a deterministic, date-stable 20-question challenge drawn from 60 questions (5 easy, 7 medium, 8 hard). Replays are unlimited; results include scoring, answer review with Bible references, local attempt history, and a preferred-name certificate to download or share. Attempts stay on this device under the active account profile.
+- **Seasonal branding:** locally bundled Christmas and 2027 New Year artwork, presentation accents, favicons, touch icons, and date-matched PWA manifests. The seasonal window is Christmas from November 18 through December 30 and New Year from December 31 through January 7; the reader, remote, offline, and status views all remain usable offline.
+
+## New in v1.2.17
+
+- **Auth handoff preserves deep links.** Successful sign-in returns through the shell-owned callback and restores a valid route such as `#ministry` instead of always sending the reader to Home. The book index has a retry path and uses the exact service-worker-cached URL for offline startup.
+- **Device data is account-scoped.** Notes, prayers, bookmarks, history, and settings are stored under the active account identifier. Switching accounts saves and reloads separate namespaces; Clear local data removes only the current account’s data. Existing unassigned device data is preserved rather than silently assigned to the first account.
+- **Ministry controls reflect live state.** The blank action toggles blank/show, and the service timer persists start, pause, and reset locally and sends validated state to a code-authenticated live hub. Unauthenticated `/api/state` requests no longer expose a presentation or timer; the coded state response is non-cacheable.
+- **AI study uses the entitlement endpoint.** When the server reports that its provider is configured, the client calls the authenticated monthly-allowance API, escapes provider output, and shows the remaining allowance. Quota/session errors are explicit; a reader may choose the clearly labelled local study guide when quota is exhausted, and service errors are not presented as AI answers.
+- **PWA update and regression coverage.** The package, server, client, and service-worker versions are bumped together. Mocked account, auth, AI, Ministry blank/timer, and coded-state tests cover the new flows without touching real accounts or payments.
+
+## New in v1.2.16
+
+- **One Ministry connection panel.** The static/offline Ministry view combines hub status, local startup guidance, and the live-hub link in one card instead of repeating the same doorway twice.
+- **Bible presentation history.** Ministry Mode keeps the 40 most recent distinct Scripture references on this device, with translation and time, and can verify and re-send an entry. History is separate from Search history and can be cleared.
+- **Persistent sign-in by default.** Every new registration and successful email/password, Google, or admin sign-in receives a secure, revocable 30-day cookie that survives refreshes and browser restarts. Sign out clears the cookie and revokes the server-side session; passwords are never saved in the browser.
+
+## New in v1.2.15
+
+- **Seven 66-book public-domain / CC0 English editions.** The reader, compare view, search, ministry remote, and Voice Mode include KJV, ASV, WEB, Berean Standard Bible (BSB), Darby (DBY), Young's Literal Translation (YLT), and Geneva (GNV). Geneva keeps its original 1599 spelling and native verse counts, which differ from KJV numbering in some passages. Source-side missing verse entries are audited and visibly marked rather than filled from another edition; see `data/raw/translations/SOURCES.md` and `tests/translations.js`.
+- **Translation mismatches fail visibly.** Reader and search assets are checked for HTTP success, book identity, version identity, and chapter structure; missing or malformed translation data cannot silently masquerade as another Bible. The server also rejects unsupported explicit version IDs rather than defaulting them to KJV.
+- **Voice aliases stay honest.** Requests for NKJV, NIV, ESV, and AMP are no longer mapped to KJV or WEB. They are not bundled because they are copyrighted; an authorized provider/license is needed before adding them.
+- **Regression coverage.** Tests validate all 462 per-book translation files, the search corpora, reader loading, spoken version switching, and API passage resolution.
+
+## New in v1.2.14
+
+- **Sign-in handoff is race-safe.** A delayed page-load or background `/api/auth/me` response can no longer overwrite a newer Google/email sign-in and put the blocking gate back. The Continue button also refuses to treat a missing cached user as an explicit sign-out.
+- **Account sessions survive service restarts.** The Node service stores only SHA-256 hashes of session tokens alongside the account store, restores unexpired sessions after restart, and persists logout/revocation. Keep `PREMIUM_STORE_PATH` on Render's mounted persistent disk for this durability.
+- **Installed PWA clients receive the fix.** App and service-worker cache versions are bumped; regression tests cover delayed auth responses and session restore/revocation across a server restart.
+
+## New in v1.2.13
+
+- **Sign-in is required before using the reader.** The app now holds signed-out and unverified sessions on an accessible sign-in/sign-up screen; successful sign-out returns to that screen. New accounts receive the existing 30-day free trial. The audience-only `/present` capture route remains public for projector/browser-source use.
+- **Account APIs work from the static app origin.** Vercel proxies `/api/*` to the Render account service so auth cookies remain same-origin for web and Capacitor clients, without moving device-local reading data to another domain. The ministry hub check remains separate.
+- **Older Android WebViews degrade safely.** App state cloning falls back when `structuredClone` is unavailable, and native splash/status/network plugin startup failures no longer abort the JavaScript bridge.
+- **Grant coverage.** Admin duration tests now exercise 1-, 2-, 6-, and 12-month calendar grants; the existing admin portal also retains day/year and permanent grant options.
+
+## Private admin portal
+
+The administrator portal is served by the Node account service at `/admin` after an administrator session is established. It is deliberately separate from the static Vercel reader: the Vercel `/admin` page is only a handoff to the account service, and the portal itself is not bundled in the static build. Vercel proxies `/api/*` requests to the Node service.
+
+The portal provides a summary dashboard; searchable, filterable and paginated account management; complimentary access grants; one-time password recovery codes; account reset/deletion; payment-record and referral-wallet visibility; payout review; notifications; a searchable activity log; and anonymous public-reader analytics. Free grants accept exact whole-number durations in days, calendar months, or calendar years, as well as permanent access. Grants and revocations are audited. Full payout bank details are fetched only when an administrator opens them, and that access is audited. Marking a payout paid is a record-only action after an external transfer—it does not move money. Payment entries and totals describe records stored by the Node service, not a provider settlement/reconciliation report. Do not infer live payment, email, or production configuration from the portal UI.
+
+Admin API security and payout/payment-summary behavior are covered by `tests/premium.js`, `tests/payments.js`, and `tests/analytics.js`.
+
+## New in v1.2.12
+
+- **Profile referrals are role-aware.** Admin and signed-out accounts no longer see a generic app URL or empty wallet presented as referral tracking; standard members keep their unique coded links and wallets.
+- **Installed clients receive the fix.** The app and service-worker cache versions are bumped so existing PWA installs refresh.
+
+## New in v1.2.11
+
+- **Upgrade handoffs open once.** The account modal no longer reopens on refresh after an upgrade handoff; referral and Paystack return parameters are preserved.
+- **Referral information is accurate for administrators.** The admin account no longer displays a non-trackable, code-less referral link; referral sharing remains available to standard member accounts.
+- **Installed clients receive the fix.** The app and service-worker cache versions are bumped.
+
+## New in v1.2.10
+
+- **Administrator checkout respects complimentary access.** Admin accounts now see clear free-access guidance instead of member purchase buttons, with an account-switch option; regular member plans and server-side payment verification remain unchanged.
+- **Installed clients receive the UI fix.** The app and service-worker cache versions are bumped so returning PWA users can load the updated subscription screen.
+
+## New in v1.2.9
+
+- **Checkout recovery instead of an endless spinner.** Paystack initialization shows progress, times out after 30 seconds, explains that checkout did not open, and restores the plan buttons for a safe retry. Starting one plan temporarily disables the others to avoid duplicate checkout attempts. No payment is processed until Paystack's hosted checkout opens.
+- **PWA clients receive the fix.** Bumped the app, health-check, and service-worker cache versions; automated checkout UI coverage exercises slow, failed, successful, and administrator responses.
+
+## New in v1.2.8
+
+- **Privacy-conscious public-reader analytics.** The Vercel reader sends a fixed app-section slug and a yes/no tab-session start flag to the Node service. Only daily section totals are saved; no account identity, IP, cookies, device IDs, fingerprints, search terms, Scripture references, query strings, referrers, or raw event history is recorded. The admin Analytics tab shows 30-day page-view and approximate tab-visit trends. Do Not Track and Global Privacy Control are respected, and the privacy page provides a local opt-out.
+- **Exact complimentary grants.** Administrators can grant whole-number durations in days, calendar months, or calendar years (with validation and sensible upper bounds), or choose permanent access. Grant expiry and duration are audited. Only administrator-granted access can be revoked through the new audited revoke action; paid subscriptions are not canceled by that control.
+- **Aggregate retention.** Daily analytics totals are kept for up to 400 days in the same server-side store as account data. For restart durability, set `PREMIUM_STORE_PATH` to a file on the Render service's mounted persistent disk; a container's ordinary filesystem is not a durable backup.
+
+## New in v1.2.7
+
+- **Home product preview.** A silent 34-second, 720p H.264 video shows clearly labeled illustrative sample screens with animated arrows and feature explanations. It is explicitly not a capture of the production app and contains no personal account data. The accessible player does not autoplay; its poster is available offline, while video playback remains network-only. The existing one-minute interactive tour is still available alongside it.
+- **More dependable Paystack activation.** Checkout now returns to the app root for automatic reference verification and adds a signature-verified `charge.success` webhook fallback. The server checks transaction reference, account, plan, NGN currency, and the gross amount (including customer-paid fees), and marks repeated webhook delivery idempotently. Checkout is explicitly disabled when public/secret keys are missing, invalid, placeholder values, or from different modes.
+- **Self-service password recovery.** Configure a Resend API key and verified sender to email a single-use, 30-minute code. The code is hashed at rest, limited to five guesses, and resend requests are throttled. If email is not configured, the administrator-assisted WhatsApp recovery remains available. Responses do not reveal whether an account exists.
+- **Signup and recovery remain on the live account service.** The Vercel reader is static; use its account-service handoff to the Node service for email/password signup, login, Paystack, and recovery.
+
+## New in v1.2.6
+
+- Home includes a one-minute guided tour with animated arrows, target spotlights, captions, seven feature steps, and direct links into the live tools. The preview respects reduced-motion settings, works offline from the PWA shell, and never touches personal reading data.
+
+## New in v1.2.5
+
+- **Reading-plan schedules now cover their promised books.** The annual, New Testament, Gospel, Psalms, and Proverbs plans distribute every scheduled chapter exactly once. Each day lists valid Scripture links that open in the reader; completion advances progress without repeating a day past the plan end.
+- **Static legal pages now have real support links.** Vercel builds policy pages from the shared support configuration instead of publishing `{{WHATSAPP_*}}` placeholders.
+- **Static admin route now fails honestly.** Vercel `/admin` points to an informational handoff to the live service; the actual admin shell is excluded from the static build and remains behind the Node administrator-session gate.
+- **Reminder copy and calendar keys agree with behavior.** Prayer reminders are described as local in-app cards while the app is open, do not request system notification access, and reset on the user's local calendar date.
+- **Audit fixes and PWA update.** Corrected damaged UI strings and punctuation, use the signed-in profile name, and bump the app/service-worker release to 1.2.5.
+
+## New in v1.2.4
+
+- **Clean navigation and action icons.** Replaced remaining corrupted C1/replacement glyph sequences in reader controls, cross-reference actions, and the trial-time indicator.
+- **Stable phone remote controls.** The current-verse card keeps a fixed height when verses change, and lengthy passages scroll inside it so Next and Previous stay anchored.
+- **Cache refresh.** Bumped the service-worker cache and health-check version so installed clients receive the updates.
+
+## New in v1.2.3
+
+- **Clean presentation quotations.** Fixed stray C1 control characters that appeared as square glyphs after Scripture quotes in the presenter preview and audience display; both now use proper curly quotation marks.
+- **Cache refresh.** Bump the app and service-worker versions so installed clients receive the corrected rendering.
+
+## New in v1.2.2
+
+- **Phone pairing follows the live hub.** Render is the live ministry hub; the Vercel deployment is the static Bible reader. Start the presentation on Render or on a local Node hub, then use the QR/full phone link from that same hub.
+- **No misleading QR codes.** A phone QR is shown only when a real service code and phone-reachable hub URL are available. Localhost links are never sent to a phone; local hubs use a discovered LAN address and explain same-Wi-Fi requirements.
+- **Clear phone-side recovery.** The remote distinguishes a real hub's pairing/reference errors from a static-site fallthrough and gives different next steps for hosted and local hubs.
+- **Cache refresh.** The service-worker cache and health-check version are bumped so installed clients receive the pairing fix.
+
+## New in v1.2.1
+
+- **Scripture lock for Voice Preacher Mode** scans every interim speech frame. A complete
+  book + chapter + verse dispatches immediately when more speech follows; edge references
+  use a 350 ms fuse, chapter-only references use a 1.1 second hold, and the dedupe key is
+  locked at dispatch so one verse cannot fire twice. `KingdomRef.scan()` exposes `atEnd` for
+  this timing decision.
+- **In-app User Manual** is available from the Ministry page, Profile, and the `Ctrl/Cmd + K`
+  command palette. It covers navigation, reading, search, Ministry setup, Voice Mode and
+  microphone/Voicemeeter troubleshooting, secure microphone origins, phone QR pairing, and
+  vMix/OBS browser-source setup.
+- **KINGDOM BIBLE PRO foundation** adds a 30-day trial with a seven-day warning, Silver
+  (₦2,500), Gold (₦5,000), Premium (₦10,000), and Unlimited (₦20,000) monthly plans,
+  Paystack server-side checkout boundaries, referral wallets, three-working-day withdrawal
+  review, admin free-access grants, secure admin portal entry, profile photo upload, WhatsApp
+  support, and privacy/refund pages. Payment and AI secrets are deployment environment values;
+  no live credential is committed.
+- **Share and earn.** Every account has a referral link (`/?ref=CODE`) shown in Profile and in
+  the account sheet, with copy and native-share buttons. Any share from the app — including
+  sharing a verse — attaches that link, and `?ref=` is credited on both email registration and
+  Google sign-up. Earnings appear under **Earnings & Wallet** in Profile: withdrawable balance,
+  people invited, total earned, and a progress bar to the ₦1,000 minimum. Withdraw unlocks at
+  ₦1,000 and is reviewed by an administrator.
+- **Password handling.** The sign-in form has show/hide. Sign-ins receive a revocable 30-day
+  cookie that persists across refreshes and browser restarts; the browser stores only the email
+  address — never the password.
+  Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
+  is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
+- **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
+  follow the user to another device. Only PNG/JPEG/WebP data URLs under 512 KB are accepted.
+- **Update notifications.** When a new service worker finishes installing, the app shows an
+  "Update now" banner; choosing it activates the new version and reloads once. Bump
+  `VERSION` in `public/sw.js` (and `VERSION` in `server.js`) on every release or users will
+  never be told.
+- **Support number.** The WhatsApp number is defined once in `config/site.js`, exposed through
+  `/api/premium/config`, and used by the Node-rendered policies and the Vercel build. Static
+  policy placeholders are resolved by `scripts/build-static.js`; change the shared config, not
+  the generated pages.
+- **App icons** are generated from `public/assets/logo.png` by `npm run icons`. The favicon,
+  PWA icons, and maskable icon therefore always match the real logo.
+- **Shared-link branding.** `public/assets/logo-social.png` (1200×630, built from
+  `logo-hero.png` by `npm run social`) is the picture shown when the site URL is shared on
+  WhatsApp, Facebook or X. `index.html` wires it up as `og:image` / `twitter:image` with full
+  Open Graph, Twitter and canonical tags, hardcoded to the public Vercel build
+  (`https://kingdom-bible-wine.vercel.app`). Vercel serves static files with no server, so a
+  `{{ORIGIN}}` placeholder there would reach crawlers literally and render as bare text —
+  do not switch these back to a placeholder or a relative path. The hub (`server.js`)
+  keeps its `{{ORIGIN}}` injection for any other page that still uses it, but leaves
+  absolute http(s) urls alone, so both sites emit the same stable share image.
+  A relative `og:image` is ignored by every crawler, which is why the link used to preview as
+  bare text. The card is deliberately not in the service-worker precache — crawlers never run
+  the worker, and 400 KB of image would slow first install for no offline benefit.
+- AI study access uses plan fair-use allowances rather than an unsafe promise of unlimited
+  paid API usage. The optional provider is configured with `AI_API_KEY`, `AI_API_URL`, and
+  `AI_MODEL`. Admin audit records cover security, payment, referral, and withdrawal events;
+  public-reader analytics are limited to disclosed daily section totals, with no named visit history,
+  location, microphone audio, or private Scripture content.
 
 ## New in v1.2
 
@@ -36,7 +200,7 @@ A premium, local-first Progressive Web App for Bible reading, Scripture study, p
 
 ## Included in v1.1
 
-- Complete 66-book Bible reader with KJV, ASV, and WEB public-domain translations
+- 66-book Bible reader with KJV, ASV, WEB, BSB, DBY, YLT, and GNV public-domain / CC0 translations; source-side missing verses are explicitly marked in the reader
 - 1,189 chapters and 31,102 KJV verses
 - Full-Bible worker-based text search and reference navigation
 - 263,000+ TSK cross-reference links across 29,000+ verses
@@ -65,7 +229,7 @@ Open `http://localhost:4173`.
 ## Test
 
 ```bash
-npm test                  # smoke + QR + auto-fit + quiz/seasonal tests (no server needed)
+npm test                  # smoke + reference/voice timing + QR + display auto-fit (no server needed)
 node tests/integration.js # full remote/display flow (needs `npm start` running)
 npm run test:all          # everything
 ```
@@ -81,34 +245,54 @@ chapter, and that resizing a vMix input re-fits the text.
 
 ## Phone remote + vMix
 
-Open **Ministry Mode**. The server runs a **live service session**, so a phone on the same
-Wi-Fi can drive the audience display.
+Use the **same hub** for the presenter, phone remote, and audience display. The main live hub is
+Render at `https://kingdom-bible.onrender.com`; the Vercel deployment is the static reader and
+does not create service codes or host the pairing API.
 
-1. `npm start` prints a LAN address such as `http://192.168.100.5:4173`.
-2. The "Connect a phone remote" card shows a **service code**, a **QR code** and the **phone address**.
-3. On the phone, scan the QR **or** type the address and enter the 6-character code.
-4. Type a reference (`John 3:16`), pick a translation, press **Send**.
+### Online hub (recommended)
 
-The phone can send verses, step next/previous (crossing chapter and book boundaries),
-blank the screen, and switch look. Verses resolve **server-side**, so the phone never
-downloads the multi-megabyte Bible files.
+1. Open the Render hub and choose **Ministry Mode**.
+2. Start the service there. The connection card shows the service code, a QR, and a direct
+   phone link with the code already included.
+3. Scan the QR with the phone camera, tap **Open phone remote**, or copy/open the complete link.
+   If scanning fails, use the full link rather than entering a different hub's address.
+4. Type a reference (`John 3:16`), pick a translation, and press **Send**.
+5. Open the audience display from that same Render hub; it follows phone actions live.
+
+If you begin on Vercel, use **Open Live Ministry Hub**, then start a fresh service in Ministry
+Mode on Render. A code created on Vercel or a local hub cannot be used on a different hub.
+
+### Local hub (same Wi-Fi, works without internet)
+
+1. On the ministry computer, run `npm start`. It prints a LAN address such as
+   `http://192.168.100.5:4173`.
+2. Open Ministry Mode using that address. Scan its QR, tap **Open phone remote**, or copy the
+   full phone link. Keep the phone and presenter on the same Wi-Fi; do not use `localhost` on
+   the phone, because that points back to the phone itself.
+3. If no phone-reachable LAN address is found, the QR stays hidden rather than encoding
+   `localhost`. Connect to Wi-Fi, allow Node.js through the firewall, then choose **Check again**.
+
+The phone can send verses, step next/previous (crossing chapter and book boundaries), blank the
+display, and switch look. Verses resolve **server-side**, so the phone never downloads the
+multi-megabyte Bible files.
 
 **If the phone can't connect**
 
 | Problem | Fix |
 | --- | --- |
-| Times out | Allow Node.js through Windows Firewall: *Windows Security → Firewall → Allow an app → Node.js*, on **Private** networks. |
-| Wrong address shown | Virtual adapters (Docker/WSL `172.17–172.31`) are ignored; use the `192.168.x.x` or `10.x.x.x` address. |
-| Blank output | Put the phone and PC on the same Wi-Fi — guest networks often isolate clients. |
+| Online hub is waking up | Wait briefly, reload the Render hub, then start Ministry Mode there. |
+| Local phone times out | Allow Node.js through the computer's firewall on the displayed port; keep both devices on the same non-isolated Wi-Fi. |
+| Code is rejected | Use the QR/full link from the same hub that created the session; start a new service if the hub restarted. |
+| Verse not found | Check the reference spelling and use an available translation. |
 
-**Pairing security** — every mutating action and the display stream require the 6-character
-code; wrong codes get `401`. Codes live in server memory only and reset on restart.
+**Pairing security** — every mutating action and the display stream require the 4–6 character
+service code; wrong codes are rejected. Codes live in server memory and reset on hub restart.
 
 ### vMix / OBS
 
-1. Ministry Mode → **Copy browser-source URL**. It copies the **LAN address plus the live
-   service code**, e.g. `http://192.168.100.5:4173/present?code=AB12CD` — never
-   `localhost`, and never a code-less URL that would ignore the phone.
+1. Ministry Mode → **Copy browser-source URL**. It copies the active hub origin plus the live
+   service code — a public Render URL for the online hub or a LAN address for a local hub.
+   The display and phone remote must use the same hub.
 2. vMix → **Add Input → Web Browser**, or OBS → **Browser Source**, at 1920×1080.
 3. Paste that URL. The display then follows the phone live.
 4. **Open audience display** opens the same coded URL on the ministry PC for a preview.
@@ -135,20 +319,59 @@ composite black behind the text.
 The app has two halves, and they deploy differently.
 
 **Static PWA (Vercel)** — reading, study, search, prayer, plans and devotional work fully at
-the edge. Deployed from `public/` via `vercel.json`, with SPA rewrites for `/present`,
-`/remote` and `/status`.
+the edge. Vercel runs `node scripts/build-static.js` and serves the generated `dist/` directory.
+The build resolves the legal-page support placeholders from `config/site.js` and deliberately
+omits the private admin login shell. `/admin` is a handoff to the live, session-gated portal;
+`/privacy` and `/refund` are complete static pages with working WhatsApp links.
 
 ```bash
-npx vercel --prod          # manual
+npm run build:static      # local preview of Vercel's static output
+npx vercel --prod         # manual deploy (uses the build and output settings in vercel.json)
 ```
 
-**Live ministry hub (local)** — `/api/*`, the phone remote, vMix SSE and LAN discovery are
-**not** in the static build. They require `npm start` on the ministry PC, because the hub is
-intentionally LAN-only: it discovers the local address, holds the session in memory, and
-streams to devices on the same Wi-Fi with no internet and no cloud account.
+**Live ministry hub (Render)** — `/api/*`, service codes, phone remote, vMix SSE, and live
+presentation run on the Node server deployed at `https://kingdom-bible.onrender.com`. It can
+pair across networks; open Ministry Mode on Render, then use its QR and display URL. Render
+holds sessions in memory, so a hub restart invalidates active service codes.
 
-The static build detects the missing API and tells the user to start the hub rather than
-showing a raw `HTTP 404`.
+**Local ministry hub** — `npm start` is the optional same-Wi-Fi/offline alternative. It discovers
+a LAN address and keeps its session on the ministry computer; phone, presenter, and display
+must use that same local hub.
+
+The Vercel static build detects that it has no pairing API and points presenters to Render
+instead of showing a fake service code, blank QR, or raw `HTTP 404`.
+
+## Premium deployment configuration
+
+The premium account foundation is server-side and must not be deployed as a static-only site.
+Copy `.env.example` into deployment secrets and set a new admin password. Set matching
+`PAYSTACK_PUBLIC_KEY` and server-only `PAYSTACK_SECRET_KEY` values from the same Paystack
+(test or live) environment. Never commit either key or an admin password. The public config
+reports whether checkout is correctly configured; it does not prove the keys are valid with
+Paystack or that a live charge has succeeded.
+
+In the Paystack dashboard, register `https://kingdom-bible.onrender.com/api/payments/webhook`
+for `charge.success` and `charge.failed`. The server validates `x-paystack-signature` using
+`PAYSTACK_SECRET_KEY`, then matches the paid reference, account, plan, NGN currency and amount
+to the stored pending transaction. The browser return also calls the authenticated verification
+endpoint, so a lost redirect does not depend on that browser to activate a successful payment.
+Test this end-to-end in an isolated staging deployment with `PAYSTACK_ALLOW_TEST_MODE=true`, then switch the dashboard and both keys to live and leave that flag off in production. Production will not start checkout with test keys by default.
+
+The included `server.js` provides email/password signup and login, a 30-day trial, the seven-day
+warning, Paystack initialize/verify/webhook routes, referral wallet entries, withdrawal requests,
+admin free-access grants, and an in-app audit log. The JSON store is suitable for local testing
+only; production should move it to PostgreSQL or another durable database before taking payments.
+Optional self-service password recovery uses Resend: set `EMAIL_API_KEY`, a verified `EMAIL_FROM`,
+and `EMAIL_API_URL` (default `https://api.resend.com/emails`). With no sender configured, the
+administrator-assisted one-time WhatsApp code flow remains enabled. The AI assistant is optional
+and requires `AI_API_KEY`; its “Unlimited” plan is fair-use capped so provider costs cannot grow
+without control.
+
+The administrator portal is at `/admin`. Holding the Kingdom Bible logo for 2.5 seconds only
+opens that route; actual access still requires `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The admin
+can grant free access, review withdrawals, and mark payments complete. Hidden page-by-page
+surveillance is intentionally not implemented: audit logs cover authentication, payment,
+referral, withdrawal, and security events and are explained in the Privacy Policy.
 
 ## Google Play compliance
 
@@ -177,27 +400,29 @@ keystores (Play signs releases with the upload key). Commit the result.
 
 - **KJV**: Public domain in the United States. Rights vary by jurisdiction (notably the Crown’s prerogative in the UK); production operators must confirm local requirements.
 - **ASV (1901)**: Public domain.
-- **World English Bible**: Public domain.
+- **World English Bible**: Public domain / CC0.
+- **Berean Standard Bible (BSB)**: CC0 / public-domain dedication; source and rights-holder notices are recorded in `data/raw/translations/SOURCES.md`.
+- **Darby Bible (1889)** and **Young's Literal Translation (1898)**: Public domain.
+- **Geneva Bible (1599)**: Public domain.
+- Pinned text-source snapshots, upstream file hashes, and edition-specific notices are documented in `data/raw/translations/SOURCES.md`.
 - **Cross references**: CrossReferences.org / Treasury of Scripture Knowledge dataset, CC BY 4.0. Attribution must be retained in production.
 - The supplied KINGDOM BIBLE logo is used as the product artwork.
 
-No copyrighted commercial translations or licensed audio are bundled. The read-aloud control uses the browser/operating system speech service and is labeled as device read-aloud.
+NKJV, NIV, ESV, and AMP are copyrighted and are not bundled; adding their text requires a license or authorized provider. “MSB” has not been added because the abbreviation needs confirmation; if you mean Majority Standard Bible, its published scope is New Testament only and it needs a partial-coverage UI rather than being presented as a complete Bible. The read-aloud control uses the browser/operating system speech service and is labeled as device read-aloud.
 
 ## Production architecture notes
 
-This repository is a dependency-free, local-first release. Notes, prayers, highlights, and profile settings remain in `localStorage`; this is explicitly disclosed in the interface. Real cloud authentication, multi-tenant church accounts, payment providers, external generative AI, remote device pairing, and push scheduling require production infrastructure and are not falsely presented as connected.
+The reader is local-first for notes, prayers, highlights, and reading progress; those stay in browser storage. The Node account service already implements email/password and optional Google sign-in, a 30-day trial, referral wallets, Paystack checkout when valid keys are configured, timed/permanent admin grants, and live ministry pairing. Vercel proxies `/api/*` to that service; account sessions use HTTP-only cookies. AI, email delivery, and payment operations remain environment-gated, and must not be described as live unless the matching provider configuration is verified.
 
-For production SaaS deployment, add:
+For a larger production SaaS deployment, remaining work includes:
 
-- PostgreSQL with row-level tenant authorization
-- Server-side email/social authentication and secure HTTP-only sessions
-- Object storage with signed URLs
-- WebSocket/SSE session tokens for multi-device presentation
-- Stripe/Paystack/Flutterwave hosted checkout
-- Licensed translation/audio providers
-- Queue-backed email and Web Push
-- External AI provider behind server-side citation verification, cost controls, and safety policy
-- Automated encrypted backups, monitoring, audit logs, and CI/CD environments
+- A managed database and migrations to replace the current JSON-file account store for multi-instance operation
+- A durable persistent disk or database backups, monitoring, and recovery drills
+- Object storage with signed URLs if profile-photo/account data outgrows the file store
+- A verified transactional-email sender and queue-backed delivery if self-service email recovery is enabled
+- Licensed translation/audio providers if the product expands beyond bundled public-domain content
+- Production-grade tenant isolation if multi-tenant church accounts are introduced
+- External AI provider operation behind server-side citation verification, cost controls, and safety policy
 
 Never place provider secrets in browser code. Use the names in `.env.example` on the server only.
 
@@ -206,37 +431,37 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.1.1","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.0","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
-The service **code is never returned** from `/health`, `/api/network` or `/api/state` — only
-from routes authenticated with the code itself. Otherwise anyone on the church Wi-Fi could
-read the pairing code out of a discovery probe and hijack the projector.
+The service **code is never returned** from `/health`, `/api/network` or `/api/state`. `/api/state` also requires a valid service code and is sent with `Cache-Control: no-store`; unauthorized requests receive `401` without presentation or timer data. Otherwise anyone on the church Wi-Fi could read live ministry state or the pairing code from a public probe.
 
 ## Hub detection (why the website cannot run a service)
 
-The phone remote, the service code, the SSE stream and server-side verse resolution all live
-in `server.js`. A static host such as Vercel serves `public/` and nothing else, so the
-ministry controls genuinely do not exist there.
+The phone remote, the service code, the SSE stream and server-side verse resolution live in
+`server.js`. Vercel serves the reader assets statically and proxies `/api/*` to Render for
+account and application APIs; it deliberately does not proxy `/health`, so it is not mistaken
+for the ministry hub. Render remains the live ministry service and phone-pairing host.
 
 `public/hub-probe.js` decides which world the page is in, and the app renders three honest
 states instead of pretending:
 
 | State | When | What the presenter sees |
 | --- | --- | --- |
-| `online` | `/health` returns real JSON stamped `app: "KINGDOM BIBLE"` | Service code, scannable QR, LAN address, green **Live** |
-| `static` | Host answers, but there is no hub (Vercel) | Instructions to run `npm start`, plus **Check again** |
-| `offline` | Nothing answers (hub stopped) | The same, worded for a local page |
+| `online` | `/health` returns real JSON stamped `app: "KINGDOM BIBLE"` | Service code and code-bearing phone QR/link for the active hub |
+| `static` | Host has no stamped `/health` hub response (Vercel; app APIs may still be proxied) | Render live-hub link and local setup instructions |
+| `offline` | Nothing answers on a local hub | Online Render and local restart options |
 
 **A status code is never treated as proof.** Vercel answers `GET /health` with **200
-`text/html`** (the SPA rewrite catches every unknown path) and `404` on `/api/*`, so a naive
-`res.ok` check would report a dead hub as live. `hub-probe.js` requires a JSON body carrying
-this application's marker, and the phone remote and `/status` use the same rule.
+`text/html`** (the SPA rewrite catches the route), even though `/api/*` is proxied for account
+and app features. A naive `res.ok` check would report a dead ministry hub as live.
+`hub-probe.js` requires a JSON body carrying this application's marker. The phone remote
+distinguishes JSON hub errors from a static-page fallthrough.
 
-The card never renders a blank QR canvas, a dashed `------` code or a green **Live** pill
-without a real hub. **Check again** re-probes in place, so once `npm start` is running the
-card flips to live without a page reload — no need to reload the phone mid-service.
+The card never renders a blank QR canvas, a fake code, or a green **Live** pill without a real
+hub. **Check again** re-probes the local hub; on the static reader, the Render doorway is the
+correct path to start a live session.
 
 Presenter control still works without a hub: Previous/Next walk the canon locally from the
 bundled data, crossing book and chapter boundaries exactly like the server does.
@@ -256,7 +481,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.3.0 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.0 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

@@ -50,8 +50,9 @@
     doc.documentElement.dataset.season=mode;
     if(doc.body)doc.body.dataset.season=mode;
     doc.querySelectorAll('[data-seasonal-logo]').forEach(img=>{img.src=files.logo});
-    const og=doc.querySelector('meta[property="og:image"]');if(og)og.content=files.hero;
-    const favicon=doc.querySelector('[data-seasonal-favicon]');if(favicon)favicon.href=files.favicon;
+    /* Keep the static 1200×630 social card intact. The seasonal hero logos are
+       square app artwork, not valid replacements for this absolute share image. */
+    doc.querySelectorAll('[data-seasonal-favicon]').forEach(favicon=>{favicon.href=files.favicon;favicon.type='image/png'});
     const touch=doc.querySelector('[data-seasonal-touch]');if(touch)touch.href=files.touch;
     const manifest=doc.querySelector('[data-seasonal-manifest]');if(manifest)manifest.href=files.manifest;
     const theme=doc.querySelector('meta[name="theme-color"]');

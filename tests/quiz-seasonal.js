@@ -49,10 +49,10 @@ assert.equal(seasonal.modeForDate('2027-01-07'),'new-year-2027');
 assert.equal(seasonal.modeForDate('2027-01-08'),'normal');
 assert.equal(seasonal.modeForDate('2027-12-18'),'christmas');
 assert.equal(seasonal.labelFor('new-year-2027',2027),'WELCOME TO 2027 ✨');
-const logo={src:''},theme={content:''},favicon={href:''},touch={href:''},manifest={href:''},og={content:''},chip={textContent:'',hidden:true,dataset:{}},stage={innerHTML:'',textContent:'',hidden:true};
-const fakeDoc={documentElement:{dataset:{}},body:{dataset:{}},title:'KINGDOM BIBLE',querySelectorAll:()=>[logo],querySelector:s=>({'meta[property="og:image"]':og,'[data-seasonal-favicon]':favicon,'[data-seasonal-touch]':touch,'[data-seasonal-manifest]':manifest,'meta[name="theme-color"]':theme,'#seasonalChip':chip,'#stageSeasonal':stage}[s]||null)};
+const logo={src:''},theme={content:''},favicon={href:'',type:''},touch={href:''},manifest={href:''},og={content:'https://kingdom-bible-wine.vercel.app/assets/logo-social.png'},twitter={content:'https://kingdom-bible-wine.vercel.app/assets/logo-social.png'},chip={textContent:'',hidden:true,dataset:{}},stage={innerHTML:'',textContent:'',hidden:true};
+const fakeDoc={documentElement:{dataset:{}},body:{dataset:{}},title:'KINGDOM BIBLE',querySelectorAll:s=>s==='[data-seasonal-logo]'?[logo]:s==='[data-seasonal-favicon]'?[favicon]:[],querySelector:s=>({'meta[property="og:image"]':og,'meta[name="twitter:image"]':twitter,'[data-seasonal-touch]':touch,'[data-seasonal-manifest]':manifest,'meta[name="theme-color"]':theme,'#seasonalChip':chip,'#stageSeasonal':stage}[s]||null)};
 const appliedNewYear=seasonal.apply(fakeDoc,null,'2026-12-31');
-assert.equal(appliedNewYear.mode,'new-year-2027');assert.equal(logo.src,'/assets/logo-2027.png');assert.equal(favicon.href,'/favicon-2027.png');assert.equal(touch.href,'/icons/icon-180-2027.png');assert.equal(manifest.href,'/manifest-2027.json');assert.equal(og.content,'/assets/logo-hero-2027.png');assert.equal(theme.content,'#122052');assert.match(fakeDoc.title,/2027/);assert.match(stage.innerHTML,/fireworks-2027/);assert.match(chip.textContent,/2027/);
+assert.equal(appliedNewYear.mode,'new-year-2027');assert.equal(logo.src,'/assets/logo-2027.png');assert.equal(favicon.href,'/favicon-2027.png');assert.equal(touch.href,'/icons/icon-180-2027.png');assert.equal(manifest.href,'/manifest-2027.json');assert.equal(og.content,'https://kingdom-bible-wine.vercel.app/assets/logo-social.png');assert.equal(twitter.content,'https://kingdom-bible-wine.vercel.app/assets/logo-social.png');assert.equal(favicon.type,'image/png');assert.equal(theme.content,'#122052');assert.match(fakeDoc.title,/2027/);assert.match(stage.innerHTML,/fireworks-2027/);assert.match(chip.textContent,/2027/);
 const appliedChristmas=seasonal.apply(fakeDoc,null,'2026-12-25');
 assert.equal(appliedChristmas.mode,'christmas');assert.equal(logo.src,'/assets/logo-christmas.png');assert.equal(favicon.href,'/favicon-christmas.png');assert.equal(manifest.href,'/manifest-christmas.json');assert.equal(theme.content,'#6f1123');assert.match(stage.innerHTML,/santa-hat/);assert.match(fakeDoc.title,/Christmas 2026/);
 const appliedNormal=seasonal.apply(fakeDoc,null,'2027-01-08');assert.equal(appliedNormal.mode,'normal');assert.equal(chip.hidden,true);assert.equal(fakeDoc.title,'KINGDOM BIBLE');
@@ -60,4 +60,16 @@ for(const file of ['/assets/logo-christmas.png','/assets/logo-2027.png','/favico
   assert.ok(fs.existsSync(path.join(__dirname,'..','public',file.slice(1))),`seasonal asset ${file} must exist`);
 }
 
-console.log('Quiz and seasonal tests passed: 60 questions, 20-per-day rotation, difficulty balance, scoring, and seasonal assets.');
+
+const index=fs.readFileSync(path.join(__dirname,'..','public','index.html'),'utf8');
+const app=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+const sw=fs.readFileSync(path.join(__dirname,'..','public','sw.js'),'utf8');
+for(const script of ['/seasonal.js','/quiz-engine.js','/quiz-bank.js']){
+  assert.ok(index.includes(`<script src="${script}" defer></script>`),`${script} must be loaded by the app shell`);
+  assert.ok(sw.includes(`'${script}'`),`${script} must be included in the offline shell cache`);
+}
+assert.ok(app.includes('quiz:renderQuiz'),'the authenticated app router must expose the quiz route');
+assert.ok(app.includes("['quiz','✧','Bible Quiz']"),'desktop and mobile navigation must expose the quiz route');
+assert.ok(index.includes('data-seasonal-manifest')&&index.includes('data-seasonal-logo'),'the main shell must expose seasonal manifest and logo targets');
+
+console.log('Quiz and seasonal tests passed: daily rotation, scoring, seasonal dates/assets, app integration, and offline dependencies.');
