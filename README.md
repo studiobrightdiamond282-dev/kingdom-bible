@@ -4,6 +4,11 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.0
+
+- **Daily Bible Quiz:** a deterministic, date-stable 20-question challenge drawn from 60 questions (5 easy, 7 medium, 8 hard). Replays are unlimited; results include scoring, answer review with Bible references, local attempt history, and a preferred-name certificate to download or share. Attempts stay on this device under the active account profile.
+- **Seasonal branding:** locally bundled Christmas and 2027 New Year artwork, presentation accents, favicons, touch icons, and date-matched PWA manifests. The seasonal window is Christmas from November 18 through December 30 and New Year from December 31 through January 7; the reader, remote, offline, and status views all remain usable offline.
+
 ## New in v1.2.17
 
 - **Auth handoff preserves deep links.** Successful sign-in returns through the shell-owned callback and restores a valid route such as `#ministry` instead of always sending the reader to Home. The book index has a retry path and uses the exact service-worker-cached URL for offline startup.
@@ -426,7 +431,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.2.17","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.0","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -476,7 +481,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.17 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.0 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

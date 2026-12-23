@@ -7,9 +7,9 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.2.17';
-const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
-let activeStorageKey=LS,state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null;
+const APP_VERSION='1.3.0';
+const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
+let activeStorageKey=LS,state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null;
 /* A fallback is required for older Android System WebView builds that do not
    implement structuredClone. DEFAULT contains only JSON-safe data. */
 function cloneDefault(){return typeof structuredClone==='function'?structuredClone(DEFAULT):JSON.parse(JSON.stringify(DEFAULT))}
@@ -64,7 +64,7 @@ function showSignInGate(){
   $$('#desktopNav,#mobileNav,.side-footer').forEach(x=>{if(x)x.style.display='none'});
   route='home';
   $('#main').innerHTML=`<section class="signin-gate" aria-labelledby="signinTitle">
-    <img class="gate-logo" src="/assets/logo.png" alt="" width="104" height="104">
+    <img class="gate-logo" src="/assets/logo.png" alt="" width="104" height="104" data-seasonal-logo>
     <div class="eyebrow">WELCOME TO KINGDOM BIBLE</div>
     <h1 id="signinTitle">Sign in to continue</h1>
     <p class="lead">Create an account or sign in before opening the Bible, study tools, prayer journal, and Ministry Mode.</p>
@@ -84,9 +84,9 @@ function paintTrialBanner(){
   if(s.status==='expired')return put(`<span>🔒 Your free trial has ended. You have free reading access.</span><button class="secondary-btn small-btn" data-open-premium>See subscription plans</button>`,toPremium);
   el.hidden=true;el.innerHTML='';
 }
-const NAV=[['home','⌂','Home'],['bible','▤','Bible'],['study','✦','Study'],['search','⌕','Search'],['prayer','♧','Prayer'],['devotional','☼','Devotional'],['plans','◫','Plans'],['ministry','▣','Ministry'],['profile','○','Profile']];
+const NAV=[['home','⌂','Home'],['bible','▤','Bible'],['quiz','✧','Bible Quiz'],['study','✦','Study'],['search','⌕','Search'],['prayer','♧','Prayer'],['devotional','☼','Devotional'],['plans','◫','Plans'],['ministry','▣','Ministry'],['profile','○','Profile']];
 function routeFromHash(hash=location.hash.slice(1)){const name=String(hash||'').split('/')[0];return NAV.some(item=>item[0]===name)?String(hash||''):'home'}
-const QUICK=[['bible','▤','Read Bible'],['search','⌕','Search'],['study','✦','Study'],['prayer','♧','Pray'],['bible','◉','Listen'],['plans','◇','Memorize'],['study','✏','Sermon'],['ministry','▣','Present']];
+const QUICK=[['bible','▤','Read Bible'],['search','⌕','Search'],['quiz','✧','Daily Quiz'],['study','✦','Study'],['prayer','♧','Pray'],['bible','◉','Listen'],['plans','◇','Memorize'],['study','✏','Sermon'],['ministry','▣','Present']];
 const TR={kjv:'KJV',asv:'ASV',web:'WEB',bsb:'BSB',dby:'DBY',ylt:'YLT',gnv:'GNV'};
 const TR_INFO={
   kjv:'King James Version · Public domain',
@@ -179,8 +179,8 @@ async function init(){
   else if(openUpgrade)window.KingdomPremium?.open?.();
 }
 function renderNav(){
-  $('#desktopNav').innerHTML=NAV.map((n,i)=>`${i===7?'<div class="nav-sep">MINISTRY & ACCOUNT</div>':''}<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
-  const mob=NAV.filter(n=>['home','bible','devotional','prayer','profile'].includes(n[0]));
+  $('#desktopNav').innerHTML=NAV.map((n,i)=>`${i===8?'<div class="nav-sep">MINISTRY & ACCOUNT</div>':''}<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
+  const mob=NAV.filter(n=>['home','bible','quiz','search','prayer','profile'].includes(n[0]));
   $('#mobileNav').innerHTML=mob.map(n=>`<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
 }
 function bindGlobal(){
@@ -299,7 +299,7 @@ function goBack(){
   if(route!=='home'){if(typeof history.replaceState==='function')history.replaceState({depth:0},'','#home');navigate('home',false)}
 }
 function navigate(to,push=true){if(!accountState.signedIn){showSignInGate();return}const nextRoute=to.split('/')[0]||'home';if(route==='ministry'&&nextRoute!=='ministry'&&serviceTimerInterval){clearInterval(serviceTimerInterval);serviceTimerInterval=null}route=nextRoute;if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage(route);if(push)history.pushState({depth:backDepth()+1},'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();renderRoute(to);scrollTo(0,0);paintBackBtn()}
-function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
+function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,quiz:renderQuiz,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
 async function loadBook(tr,bi){
   tr=String(tr||'').toLowerCase();
   if(!Object.prototype.hasOwnProperty.call(TR,tr))throw new Error(`Unsupported Bible translation "${tr||'(empty)'}". Choose a version from the translation list.`);
@@ -402,11 +402,114 @@ async function renderHome(){
     <div class="section-head"><div><h2>Today with God</h2><p>Personal activity only — never a measure of spiritual worth.</p></div></div>
     <div class="home-stats"><div class="card stat-card"><span class="stat-icon">♨</span><div><strong>${streak()}</strong><small>day reading streak</small></div></div><div class="card stat-card"><span class="stat-icon">▤</span><div><strong>${state.chaptersRead.length}</strong><small>chapters read</small></div></div><div class="card stat-card"><span class="stat-icon">♡</span><div><strong>${Object.keys(state.bookmarks).length}</strong><small>verses saved</small></div></div><div class="card stat-card"><span class="stat-icon">♧</span><div><strong>${state.prayers.length}</strong><small>prayer entries</small></div></div></div>
     <div class="section-head"><div><h2>Quick actions</h2><p>Scripture-centered tools, one tap away.</p></div></div><div class="quick-grid">${QUICK.map(q=>`<button class="quick-card" data-route="${q[0]}"><span>${q[1]}</span><strong>${q[2]}</strong></button>`).join('')}</div>
-    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.2.17" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.2.17" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
+    <section class="card home-demo-card" aria-labelledby="homeDemoTitle"><div class="home-demo-copy"><div class="eyebrow">KINGDOM BIBLE PRO · PRODUCT PREVIEW</div><h2 id="homeDemoTitle">Read deeper. Serve with confidence.</h2><p>Watch a short visual tour of Scripture reading, focused study, daily plans, prayer, and Ministry Mode. Then explore the features in the guided interactive demo.</p><div class="home-demo-actions"><button class="primary-btn" id="playDemo" type="button">▶ Explore the interactive demo</button><span class="home-demo-duration">34-second video · 1-minute guided tour</span></div></div><figure class="home-demo-media"><video class="home-demo-video" controls preload="none" playsinline poster="/assets/kingdom-bible-product-preview.jpg?v=1.3.0" aria-label="KINGDOM BIBLE product preview showing Scripture reading, study, plans, prayer and Ministry Mode"><source src="/assets/kingdom-bible-product-preview.mp4?v=1.3.0" type="video/mp4">Your browser cannot play this video. Open the guided interactive demo instead.</video><figcaption class="home-demo-video-caption">Illustrative sample screens · no personal account data shown</figcaption><details class="home-demo-transcript"><summary>Read the video transcript</summary><ol><li><strong>A quieter space for Scripture.</strong> Read, study, and serve with tools made to work together.</li><li><strong>Bible reading.</strong> Choose a book, chapter, and translation; save verses and notes.</li><li><strong>Search and study.</strong> Search by word, phrase, or reference, then explore context and related passages.</li><li><strong>Plans and prayer.</strong> Follow a reading plan, track progress, and keep a private prayer journal.</li><li><strong>Ministry Mode.</strong> Prepare an audience display and control it from the presenter screen.</li><li><strong>KINGDOM BIBLE PRO.</strong> Explore voice reading, focused study, and hands-free presentation.</li></ol></details></figure></section>
     <div class="section-head"><div><h2>Your next step</h2><p>A gentle rhythm for today.</p></div></div><div class="card" style="padding:20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="stat-icon">◇</div><div style="flex:1;min-width:220px"><strong>Memory verse · ${dv.ref}</strong><p style="margin:4px 0;color:var(--muted);font-size:12px">Read it aloud, hide key words, then recall it from memory.</p></div><button class="secondary-btn" id="memoryStart">Begin practice</button></div>
   </div>`;
   const resume=()=>{state.reader={...last};navigate('bible')};$('#resumeTop').onclick=resume;$('#resumeReading').onclick=resume;$('#homeUpgrade').onclick=()=>window.KingdomPremium?.open();const hw=$('#homeWhatsApp');if(hw)hw.onclick=()=>window.open(window.KingdomPremium?.supportText?.()||'https://wa.me/2348134438808?text=Hello%20KINGDOM%20BIBLE%20support','_blank','noopener');
   $('#dailyOpen').onclick=()=>openReference(dv.ref);$('#dailySave').onclick=()=>{state.bookmarks[dv.ref]={text:dv.text,date:today(),folder:'Favorite Scriptures'};save();toast('Verse saved','success')};$('#dailyShare').onclick=()=>shareText(`${dv.text}\n— ${dv.ref} (${dv.translation?TR[dv.translation]:'Devotional excerpt'})`);$('#memoryStart').onclick=()=>openMemory(dv);$('#playDemo').onclick=()=>{if(window.KingdomDemo?.open)window.KingdomDemo.open();else toast('The guided demo is still loading — please try again in a moment.')};
+}
+
+/* DAILY BIBLE QUIZ · 20 questions per local day, replay without limits. */
+function quizDateLabel(day=window.KingdomQuiz.dayKey(new Date())){
+  const d=new Date(`${day}T12:00:00`);
+  return Number.isNaN(d.getTime())?day:new Intl.DateTimeFormat('en',{weekday:'long',year:'numeric',month:'long',day:'numeric'}).format(d);
+}
+function currentQuizName(){return String(state.quizStats?.preferredName||state.quizStats?.lastResult?.preferredName||state.profile.name||'Bible Explorer').trim()||'Bible Explorer'}
+function renderQuiz(full='quiz'){
+  setTitle('Bible Quiz','DAILY SCRIPTURE CHALLENGE');
+  const page=String(full||'quiz').split('/')[1]||'';
+  if(page==='play'){
+    if(!quizRun){const day=window.KingdomQuiz.dayKey(new Date());quizRun={day,questions:window.KingdomQuiz.selectDailyQuestions(window.KingdomQuizBank,day),answers:Array(window.KingdomQuiz.DAILY_COUNT).fill(null),index:0,startedAt:Date.now()}}
+    renderQuizQuestion();return;
+  }
+  if(page==='result'&&state.quizStats?.lastResult){renderQuizResult();return}
+  renderQuizHome();
+}
+function renderQuizHome(){
+  const stats=state.quizStats||{plays:0,best:0,history:[]},best=Number(stats.best)||0;
+  const recent=(stats.history||[]).slice(0,4);
+  $('#main').innerHTML=`<div class="page quiz-page">
+    <section class="quiz-hero"><div class="quiz-hero-copy"><div class="eyebrow">FRESH SET EVERY DAY · PLAY ANYTIME</div><h1>Know the Word.<br><span>Challenge a friend.</span></h1><p>Take a thoughtful, difficulty-balanced Bible challenge built to test what you remember—and point you back to Scripture.</p><div class="quiz-hero-facts"><span>✧ Exactly 20 questions</span><span>↻ Unlimited replays</span><span>◷ No timer</span></div><button class="primary-btn quiz-start" id="quizStart">Start today’s challenge <span aria-hidden="true">→</span></button><small class="quiz-reset">${esc(quizDateLabel())} · New questions at your local midnight</small></div><div class="quiz-hero-art" aria-hidden="true"><div class="quiz-orbit orbit-a"></div><div class="quiz-orbit orbit-b"></div><div class="quiz-book">📖</div><span class="quiz-spark spark-a">✦</span><span class="quiz-spark spark-b">✧</span><span class="quiz-art-label">20<br>QUESTIONS</span></div></section>
+    <div class="quiz-overview-grid"><article class="card quiz-overview-card"><span class="quiz-stat-icon">↻</span><div><strong>${Number(stats.plays)||0}</strong><small>replays on this device</small></div></article><article class="card quiz-overview-card"><span class="quiz-stat-icon">♛</span><div><strong>${best}<small class="quiz-stat-total"> / ${window.KingdomQuiz.DAILY_COUNT}</small></strong><small>personal best</small></div></article><article class="card quiz-overview-card"><span class="quiz-stat-icon">⚡</span><div><strong>5 · 7 · 8</strong><small>easy · medium · hard</small></div></article></div>
+    <section class="quiz-how"><div class="section-head"><div><div class="eyebrow">A FAIR, FRIENDLY TEST</div><h2>How the challenge works</h2></div></div><div class="quiz-how-grid"><article><span>01</span><h3>A daily mix</h3><p>Twenty questions rotate from a larger bank, with a range of difficulty and new selections each day.</p></article><article><span>02</span><h3>Think it through</h3><p>Take your time. You can skip a question, move back, and change your answer before submitting.</p></article><article><span>03</span><h3>Share your score</h3><p>See your result, review the references, then download or share a name-personalized certificate.</p></article></div></section>
+    <section class="quiz-history-section"><div class="section-head"><div><div class="eyebrow">YOUR LOCAL PROGRESS</div><h2>Recent attempts</h2></div></div>${recent.length?`<div class="card quiz-history-list">${recent.map(x=>`<div class="quiz-history-row"><span class="quiz-history-date">${esc(quizDateLabel(x.day))}</span><span class="quiz-history-score">${Number(x.correct)||0} / ${Number(x.total)||20}</span><span class="quiz-history-percent">${Number(x.percent)||0}%</span></div>`).join('')}</div>`:'<div class="card quiz-empty-history">Your attempts and best score stay on this device. Start a challenge whenever you’re ready.</div>'}</section>
+  </div>`;
+  $('#quizStart').onclick=startDailyQuiz;
+}
+function startDailyQuiz(){
+  const day=window.KingdomQuiz.dayKey(new Date());
+  quizRun={day,questions:window.KingdomQuiz.selectDailyQuestions(window.KingdomQuizBank,day),answers:Array(window.KingdomQuiz.DAILY_COUNT).fill(null),index:0,startedAt:Date.now()};
+  navigate('quiz/play');
+}
+function renderQuizQuestion(){
+  if(!quizRun||!quizRun.questions||quizRun.questions.length!==window.KingdomQuiz.DAILY_COUNT){quizRun=null;renderQuizHome();return}
+  const run=quizRun,idx=run.index,q=run.questions[idx],selected=run.answers[idx],count=run.answers.filter(a=>a!==null&&a!==undefined).length;
+  const letters=['A','B','C','D'];
+  $('#main').innerHTML=`<div class="page quiz-page quiz-play-page"><div class="quiz-play-top"><button class="text-btn" id="quizExit">← Challenge home</button><span class="pill">DAILY CHALLENGE · ${esc(quizDateLabel(run.day))}</span></div><section class="card quiz-question-card"><div class="quiz-progress-head"><div><div class="eyebrow">QUESTION ${idx+1} OF ${window.KingdomQuiz.DAILY_COUNT}</div><h1>Take a moment. Trust what you know.</h1></div><span class="quiz-level level-${esc(q.difficulty)}">${esc(q.difficulty)} level</span></div><div class="quiz-progress" role="progressbar" aria-label="Question progress" aria-valuemin="1" aria-valuemax="${window.KingdomQuiz.DAILY_COUNT}" aria-valuenow="${idx+1}"><span style="width:${Math.round((idx+1)/window.KingdomQuiz.DAILY_COUNT*100)}%"></span></div><p class="quiz-progress-note">${count} answered · ${window.KingdomQuiz.DAILY_COUNT-idx} to go</p><div class="quiz-question-number">${String(idx+1).padStart(2,'0')}</div><h2 class="quiz-question-prompt">${esc(q.prompt)}</h2><div class="quiz-options" role="group" aria-label="Answer choices">${q.options.map((option,i)=>`<button class="quiz-option ${selected===i?'selected':''}" data-quiz-answer="${i}" aria-pressed="${selected===i?'true':'false'}"><span class="quiz-option-letter">${letters[i]}</span><span>${esc(option)}</span><span class="quiz-option-check" aria-hidden="true">${selected===i?'✓':''}</span></button>`).join('')}</div><div class="quiz-question-footer"><button class="secondary-btn" id="quizPrevious" ${idx===0?'disabled':''}>← Previous</button><span class="quiz-selection-hint">${selected===null?'Choose an answer—or skip to return later.':'Your answer is saved for this run.'}</span><button class="primary-btn" id="quizNext">${idx===window.KingdomQuiz.DAILY_COUNT-1?(selected===null?'Finish (skip)':'Finish challenge'):(selected===null?'Skip question':'Next question')} <span aria-hidden="true">→</span></button></div></section><p class="quiz-privacy-note">No timer or leaderboard pressure. Your attempts are saved on this device under the active account profile.</p></div>`;
+  $$('.quiz-option').forEach(b=>b.onclick=()=>{run.answers[idx]=Number(b.dataset.quizAnswer);renderQuizQuestion()});
+  $('#quizPrevious').onclick=()=>{if(run.index>0){run.index--;renderQuizQuestion()}};
+  $('#quizNext').onclick=()=>{if(run.index<window.KingdomQuiz.DAILY_COUNT-1){run.index++;renderQuizQuestion()}else finishQuiz()};
+  $('#quizExit').onclick=()=>navigate('quiz');
+}
+function finishQuiz(){
+  if(!quizRun)return;
+  const run=quizRun,summary=window.KingdomQuiz.summarize(run.questions,run.answers),rank=window.KingdomQuiz.rankForScore(summary.correct,summary.total);
+  const stats=state.quizStats||(state.quizStats={plays:0,best:0,history:[],preferredName:'',lastResult:null});
+  const result={...summary,day:run.day,rank,preferredName:currentQuizName(),answers:run.answers.slice(),questions:run.questions.map(q=>({...q,options:q.options.slice()})),durationSeconds:Math.max(1,Math.round((Date.now()-run.startedAt)/1000)),finishedAt:new Date().toISOString()};
+  stats.plays=(Number(stats.plays)||0)+1;stats.best=Math.max(Number(stats.best)||0,summary.correct);stats.lastResult=result;
+  stats.history=Array.isArray(stats.history)?stats.history:[];stats.history.unshift({day:run.day,correct:summary.correct,total:summary.total,percent:summary.percent});stats.history=stats.history.slice(0,30);
+  if(!stats.preferredName)stats.preferredName=result.preferredName;
+  quizRun=null;save();navigate('quiz/result');
+}
+function renderQuizResult(){
+  const r=state.quizStats.lastResult;if(!r){renderQuizHome();return}
+  const rank=r.rank||window.KingdomQuiz.rankForScore(r.correct,r.total),questions=Array.isArray(r.questions)?r.questions:[],answers=Array.isArray(r.answers)?r.answers:[];
+  const reviews=questions.map((q,i)=>{const answer=answers[i],isCorrect=answer!==null&&answer!==undefined&&Number(answer)===Number(q.answer);return`<article class="quiz-review-item ${isCorrect?'is-correct':'is-wrong'}"><div class="quiz-review-status">${isCorrect?'✓':answer===null||answer===undefined?'—':'×'}</div><div class="quiz-review-body"><strong>${i+1}. ${esc(q.prompt)}</strong><p>Your answer: ${answer===null||answer===undefined?'<em>Skipped</em>':esc(q.options?.[Number(answer)]||'—')} · Correct: <b>${esc(q.options?.[Number(q.answer)]||'')}</b></p><small>${esc(q.reference||'')}</small></div></article>`}).join('');
+  $('#main').innerHTML=`<div class="page quiz-page quiz-result-page"><div class="quiz-play-top"><button class="text-btn" id="quizHome">← Challenge home</button><span class="pill">${esc(quizDateLabel(r.day))}</span></div><section class="quiz-result-hero"><div class="quiz-result-laurel" aria-hidden="true">${rank.icon}</div><div class="eyebrow">CHALLENGE COMPLETE</div><h1>${r.correct===r.total?'Flawless recall!':r.correct>=Math.ceil(r.total*.8)?'Excellent work!':'Your next round starts here.'}</h1><p>You finished all ${Number(r.total)||20} questions in today’s Bible challenge.</p><div class="quiz-score-ring" role="img" aria-label="${r.correct} of ${r.total} correct, ${r.percent} percent" style="--score:${Number(r.percent)||0}%"><div><strong>${Number(r.percent)||0}<small>%</small></strong><span>correct</span></div></div><div class="quiz-score-summary"><div><strong>${Number(r.correct)||0}<small> / ${Number(r.total)||20}</small></strong><span>correct answers</span></div><div><strong>${Number(r.points)||0}</strong><span>challenge points</span></div><div><strong>${Number(r.bestStreak)||0}</strong><span>best streak</span></div></div><div class="quiz-rank"><span>${rank.icon}</span><div><strong>${esc(rank.title)}</strong><small>Your challenge title</small></div></div></section>
+    <section class="card certificate-panel"><div class="certificate-panel-head"><div><div class="eyebrow">YOUR SHAREABLE CERTIFICATE</div><h2>Challenge your friends</h2><p>Personalize the name, then save or share your result as an image.</p></div><span class="certificate-stamp">✦</span></div><div class="certificate-name-field"><label for="certificateName">Preferred name on certificate</label><input id="certificateName" type="text" maxlength="40" autocomplete="name" value="${esc(currentQuizName())}"/><small>Only used on your certificate; saved on this device.</small></div><div class="certificate-preview" id="certificatePreview"><img src="${esc(window.KingdomSeasonal?.assets[document.body.dataset.season||'normal']?.logo||'/assets/logo.png')}" alt="" data-seasonal-logo/><div><span>KINGDOM BIBLE · DAILY QUIZ</span><strong id="certificateNamePreview">${esc(currentQuizName())}</strong><b>${Number(r.correct)||0} / ${Number(r.total)||20} CORRECT · ${Number(r.percent)||0}%</b><small>${esc(rank.title)} · ${esc(quizDateLabel(r.day))}</small></div></div><div class="certificate-actions"><button class="primary-btn" id="downloadCertificate">↓ Download certificate</button><button class="secondary-btn" id="shareCertificate">↗ Share result</button></div></section>
+    <details class="card quiz-review"><summary>Review answers and Bible references <span>${questions.length} questions</span></summary><div class="quiz-review-list">${reviews||'<p>No review data is available for this attempt.</p>'}</div></details><div class="quiz-again-row"><div><strong>Ready for a rematch?</strong><p>Today’s set stays the same. There’s no limit on replays.</p></div><button class="primary-btn" id="quizAgain">Play today’s challenge again ↻</button></div>
+  </div>`;
+  $('#quizHome').onclick=()=>navigate('quiz');$('#quizAgain').onclick=startDailyQuiz;
+  const nameInput=$('#certificateName');nameInput.oninput=()=>{const value=nameInput.value.slice(0,40);$('#certificateNamePreview').textContent=value||state.profile.name||'Bible Explorer';state.quizStats.preferredName=value;state.quizStats.lastResult.preferredName=value;save()};
+  $('#downloadCertificate').onclick=downloadQuizCertificate;$('#shareCertificate').onclick=shareQuizCertificate;
+}
+function canvasRoundRect(ctx,x,y,w,h,r){const radius=Math.min(r,w/2,h/2);ctx.beginPath();ctx.moveTo(x+radius,y);ctx.lineTo(x+w-radius,y);ctx.quadraticCurveTo(x+w,y,x+w,y+radius);ctx.lineTo(x+w,y+h-radius);ctx.quadraticCurveTo(x+w,y+h,x+w-radius,y+h);ctx.lineTo(x+radius,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-radius);ctx.lineTo(x,y+radius);ctx.quadraticCurveTo(x,y,x+radius,y);ctx.closePath()}
+async function makeQuizCertificate(){
+  const r=state.quizStats?.lastResult;if(!r)throw new Error('Complete a challenge before making a certificate.');
+  const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=980;const ctx=canvas.getContext('2d');
+  const bg=ctx.createLinearGradient(0,0,1400,980);bg.addColorStop(0,'#071126');bg.addColorStop(.55,'#10234b');bg.addColorStop(1,'#071126');ctx.fillStyle=bg;ctx.fillRect(0,0,1400,980);
+  for(let i=0;i<56;i++){const x=(i*193+57)%1400,y=(i*317+39)%980;ctx.fillStyle=i%3===0?'rgba(245,215,120,.42)':'rgba(255,255,255,.16)';ctx.beginPath();ctx.arc(x,y,i%7===0?3:1.5,0,Math.PI*2);ctx.fill()}
+  ctx.strokeStyle='#d4af37';ctx.lineWidth=5;canvasRoundRect(ctx,34,34,1332,912,28);ctx.stroke();ctx.strokeStyle='rgba(245,215,120,.38)';ctx.lineWidth=2;canvasRoundRect(ctx,52,52,1296,876,20);ctx.stroke();
+  const mode=document.body.dataset.season||window.KingdomSeasonal?.modeForDate(new Date())||'normal',logoPath=window.KingdomSeasonal?.assets[mode]?.logo||'/assets/logo.png';
+  try{const image=new Image();image.src=logoPath;if(image.decode)await image.decode();else await new Promise((ok,no)=>{image.onload=ok;image.onerror=no});ctx.drawImage(image,93,72,142,142)}catch{}
+  ctx.textAlign='center';ctx.fillStyle='#f5d778';ctx.font='700 22px Arial,sans-serif';ctx.letterSpacing='5px';ctx.fillText('KINGDOM BIBLE  ·  DAILY CHALLENGE',700,116);
+  ctx.fillStyle='#f8fafc';ctx.font='700 55px Georgia,serif';ctx.letterSpacing='0px';ctx.fillText('Certificate of Scripture Knowledge',700,274);
+  ctx.fillStyle='rgba(226,232,240,.78)';ctx.font='24px Arial,sans-serif';ctx.fillText('Presented to',700,342);
+  const name=currentQuizName();let nameSize=68;ctx.fillStyle='#f5d778';ctx.font=`700 ${nameSize}px Georgia,serif`;while(ctx.measureText(name).width>1030&&nameSize>38){nameSize-=2;ctx.font=`700 ${nameSize}px Georgia,serif`}ctx.fillText(name,700,438);
+  ctx.strokeStyle='rgba(245,215,120,.52)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(255,475);ctx.lineTo(1145,475);ctx.stroke();
+  ctx.fillStyle='#f8fafc';ctx.font='700 78px Arial,sans-serif';ctx.fillText(`${Number(r.correct)||0} / ${Number(r.total)||20}`,700,596);
+  ctx.fillStyle='#f5d778';ctx.font='700 31px Arial,sans-serif';ctx.fillText(`${Number(r.percent)||0}% CORRECT  ·  ${Number(r.points)||0} POINTS`,700,650);
+  const rank=r.rank||window.KingdomQuiz.rankForScore(r.correct,r.total);ctx.fillStyle='#dbeafe';ctx.font='700 26px Arial,sans-serif';ctx.fillText(`${rank.icon}  ${rank.title}`,700,722);
+  ctx.fillStyle='rgba(226,232,240,.78)';ctx.font='22px Arial,sans-serif';ctx.fillText(`Completed ${quizDateLabel(r.day)}`,700,802);
+  ctx.fillStyle='#f5d778';ctx.font='700 19px Arial,sans-serif';ctx.fillText('20 QUESTIONS  ·  UNLIMITED REPLAYS  ·  CHALLENGE A FRIEND',700,878);
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Your browser could not create the certificate image.')),'image/png'));
+  const slug=name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,32)||'bible-explorer';
+  return new File([blob],`kingdom-bible-certificate-${slug}.png`,{type:'image/png'});
+}
+async function downloadQuizCertificate(){
+  try{const file=await makeQuizCertificate(),url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);toast('Certificate downloaded','success')}
+  catch(e){toast(e.message||'Could not create certificate','error')}
+}
+async function shareQuizCertificate(){
+  const r=state.quizStats?.lastResult;if(!r)return;
+  const text=`${currentQuizName()} scored ${r.correct}/${r.total} (${r.percent}%) in the KINGDOM BIBLE daily challenge. Can you beat that?`;
+  try{
+    const file=await makeQuizCertificate();
+    if(navigator.share&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:'KINGDOM BIBLE Quiz Certificate',text});
+    else if(navigator.share)await navigator.share({title:'KINGDOM BIBLE Daily Quiz',text});
+    else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);toast('Challenge copied—send it to a friend','success')}
+    else{window.prompt('Copy your challenge to share:',text)}
+  }catch(e){if(e.name!=='AbortError')toast(e.message||'Sharing is not available here. Try downloading the certificate.','error')}
 }
 
 /* BIBLE READER */
@@ -1069,7 +1172,8 @@ function fitText(box,stage,maxPx,minPx){
 async function renderPresentation(){
     const DEBUG=/[?&]debug=1/.test(location.search);
     document.body.className='presentation-body'+(DEBUG?' is-debug':'');
-    document.body.innerHTML=`<div class="presentation-stage royal" id="stage"><div class="presentation-status" id="stageStatus"></div><div class="presentation-verse" id="stageVerse"><blockquote>Waiting for Scripture…</blockquote><cite>KINGDOM BIBLE</cite></div><div class="presentation-brand" id="stageBrand">KINGDOM BIBLE</div><div class="presentation-hint" id="stageHint"></div></div>`;
+    document.body.innerHTML=`<div class="presentation-stage royal" id="stage"><div class="presentation-status" id="stageStatus"></div><div class="presentation-seasonal" id="stageSeasonal" aria-hidden="true" hidden></div><div class="presentation-verse" id="stageVerse"><blockquote>Waiting for Scripture…</blockquote><cite>KINGDOM BIBLE</cite></div><div class="presentation-brand" id="stageBrand">KINGDOM BIBLE</div><div class="presentation-hint" id="stageHint"></div></div>`;
+    if(window.KingdomSeasonal)window.KingdomSeasonal.paintPresentation($('#stageSeasonal'),document.body.dataset.season||'normal',new Date());
 
     /* Belt-and-braces with the CSS: capture browsers still synthesise mouse events. */
     const kill=e=>e.preventDefault();
@@ -1221,7 +1325,7 @@ function openManual(){modal(`<div class="modal-head"><div><div class="eyebrow">K
   <section><h3>vMix and OBS</h3><p>In Ministry, copy the <strong>browser-source URL</strong>. In vMix choose <strong>Add Input → Web Browser</strong>; in OBS add a <strong>Browser Source</strong>. Paste the URL, use 1920 × 1080, and keep the service code in the URL. Do not paste a localhost address into vMix or OBS when they run on another machine.</p><p>Use the Transparent theme for a keyed overlay. The presentation route has no controls and is designed for capture; keep the presenter control page private.</p></section>
 </div>`,'manual-modal')}
 function openCommand(){const items=[...NAV,...QUICK.filter(q=>!NAV.some(n=>n[0]===q[0])),['manual','ℹ','User Manual']];modal(`<input class="command-input" id="commandInput" placeholder="Search Scripture or go to a feature"/><div class="command-results" id="commandResults"><div class="command-group">NAVIGATE</div>${items.map(x=>x[0]==='manual'?`<button class="command-item" data-cmanual><span>${x[1]}</span><strong>${x[2]}</strong><small>Open</small></button>`:`<button class="command-item" data-croute="${x[0]}"><span>${x[1]}</span><strong>${x[2]}</strong><small>Open</small></button>`).join('')}<div class="command-group">RECENT SEARCHES</div>${state.history.slice(0,4).map(x=>`<button class="command-item" data-csearch="${esc(x)}"><span>⌕</span><strong>${esc(x)}</strong><small>Search</small></button>`).join('')}</div>`,'command-modal');const input=$('#commandInput');input.oninput=()=>{const q=input.value.toLowerCase();$$('.command-item').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(q))};$$('[data-croute]').forEach(b=>b.onclick=()=>navigate(b.dataset.croute));$$('[data-cmanual]').forEach(b=>b.onclick=openManual);$$('[data-csearch]').forEach(b=>b.onclick=()=>{searchState.query=b.dataset.csearch;navigate('search');setTimeout(()=>performSearch(b.dataset.csearch),50)});input.onkeydown=e=>{if(e.key==='Enter'&&input.value.trim()){searchState.query=input.value.trim();navigate('search');setTimeout(()=>performSearch(input.value.trim()),50)}}}
-function openQuick(){if($('.quick-menu')){closeModal();return}modal(`<div class="eyebrow" style="padding:8px">QUICK ACTIONS</div>${[['search','⌕','Search Bible'],['prayer','♧','Start prayer'],['bible','✏','Add Scripture note'],['study','✦','Start study'],['ministry','▣','Start presentation']].map(x=>`<button data-route="${x[0]}"><span>${x[1]}</span>${x[2]}</button>`).join('')}`,'quick-menu')}
+function openQuick(){if($('.quick-menu')){closeModal();return}modal(`<div class="eyebrow" style="padding:8px">QUICK ACTIONS</div>${[['search','⌕','Search Bible'],['quiz','✧','Daily Bible Quiz'],['prayer','♧','Start prayer'],['bible','✏','Add Scripture note'],['study','✦','Start study'],['ministry','▣','Start presentation']].map(x=>`<button data-route="${x[0]}"><span>${x[1]}</span>${x[2]}</button>`).join('')}`,'quick-menu')}
 function cycleTheme(){const a=['dark','light','sepia','amoled'],i=a.indexOf(state.profile.theme);state.profile.theme=a[(i+1)%a.length];save();toast(`${state.profile.theme[0].toUpperCase()+state.profile.theme.slice(1)} theme`)}
 async function shareText(text){/* Every share carries the reader's referral link so inviting someone always credits the inviter. */const body=text+'\n\nRead with me on KINGDOM BIBLE:\n'+(window.KingdomPremium?.referralLink?.()||location.origin+'/');if(navigator.share)try{await navigator.share({title:'KINGDOM BIBLE',text:body,url:window.KingdomPremium?.referralLink?.()||location.origin+'/'});closeModal();return}catch{}try{await navigator.clipboard.writeText(body);toast('Copied — your referral link is attached','success')}catch{toast('Copy failed','error')}closeModal()}
 /* ---------- devotional share sheet: full text + multi-page logo card ----------

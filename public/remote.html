@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <meta name="theme-color" content="#07142f" />
 <meta name="description" content="KINGDOM BIBLE ministry remote control." />
+<link rel="icon" href="/favicon.png" data-seasonal-favicon />
 <title>Ministry Remote · KINGDOM BIBLE</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
@@ -16,8 +17,9 @@
 </head>
 <body class="remote-body">
 <header class="remote-top">
-  <img src="/assets/logo.png" alt="" />
+  <img src="/assets/logo.png" alt="" data-seasonal-logo />
   <div><strong>KINGDOM</strong><small>MINISTRY REMOTE</small></div>
+  <span id="seasonalChip" class="seasonal-ribbon" hidden aria-live="polite"></span>
   <span id="linkDot" class="remote-dot" title="connection"></span>
 </header>
 
@@ -85,6 +87,7 @@
   </section>
 </main>
 <div id="toast" class="remote-toast" role="status" aria-live="polite"></div>
+<script src="/seasonal.js"></script>
 <script src="/remote.js"></script>
 </body>
 </html>

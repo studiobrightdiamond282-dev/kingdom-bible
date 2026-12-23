@@ -1,9 +1,9 @@
 /* Cache version follows package.json so installed clients receive every shipped fix. */
-const VERSION='kingdom-bible-v1.2.17';
+const VERSION='kingdom-bible-v1.3.0';
 const SHELL=[
-  '/', '/index.html','/theme-init.js','/styles.css','/demo-tour.css','/demo-tour.js','/app.js','/devotionals.js','/reading-plans.js','/auth-fix.js','/profile-fix.js','/reader-fix.js','/study-fix.js','/audit-fix.js','/premium.js','/qr.js','/hub-probe.js','/analytics.js','/privacy-analytics.js','/bible-ref.js','/voice.js','/pwa-install.js','/remote.js','/remote.html','/admin.html','/privacy.html','/refund.html','/status.html','/status.js',
-  '/search-worker.js','/offline.html','/manifest.json','/favicon.svg','/favicon.png',
-  '/assets/logo.png','/assets/logo-hero.png','/assets/logo-social.png','/assets/kingdom-bible-product-preview.jpg?v=1.2.17','/icons/icon-192.png','/icons/icon-512.png','/data/books.json',
+  '/', '/index.html','/theme-init.js','/styles.css','/demo-tour.css','/demo-tour.js','/app.js','/devotionals.js','/reading-plans.js','/auth-fix.js','/profile-fix.js','/reader-fix.js','/study-fix.js','/audit-fix.js','/premium.js','/qr.js','/hub-probe.js','/analytics.js','/privacy-analytics.js','/bible-ref.js','/voice.js','/seasonal.js','/quiz-engine.js','/quiz-bank.js','/pwa-install.js','/remote.js','/remote.html','/admin.html','/privacy.html','/refund.html','/status.html','/status.js',
+  '/search-worker.js','/offline.html','/manifest.json','/manifest-christmas.json','/manifest-2027.json','/favicon.svg','/favicon.png','/favicon-christmas.png','/favicon-2027.png',
+  '/assets/logo.png','/assets/logo-hero.png','/assets/logo-social.png','/assets/logo-christmas.png','/assets/logo-hero-christmas.png','/assets/logo-2027.png','/assets/logo-hero-2027.png','/assets/santa-hat.svg','/assets/fireworks-2027.svg','/assets/kingdom-bible-product-preview.jpg?v=1.3.0','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-180-christmas.png','/icons/icon-192-christmas.png','/icons/icon-512-christmas.png','/icons/maskable-512-christmas.png','/icons/icon-180-2027.png','/icons/icon-192-2027.png','/icons/icon-512-2027.png','/icons/maskable-512-2027.png','/data/books.json',
   '/data/bibles/kjv/44.json','/data/bibles/kjv/42.json','/data/bibles/kjv/18.json',
   '/data/bibles/asv/42.json','/data/bibles/web/42.json','/data/bibles/bsb/42.json','/data/bibles/dby/42.json','/data/bibles/ylt/42.json','/data/bibles/gnv/42.json'
 ];
