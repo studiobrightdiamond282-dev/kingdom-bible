@@ -4,6 +4,11 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3
+
+- **Daily Bible Quiz:** a date-stable, locally rotating challenge with exactly 20 unique questions (5 easy, 7 medium, 8 hard) drawn from a 60-question bank. Replays are unlimited; results include streak points, answer review with Bible references, local attempt history, and a preferred-name certificate users can download or share as a PNG.
+- **Seasonal KINGDOM BIBLE branding:** a custom Father Christmas hat treatment and Christmas colour ambience, followed by a 2027 celebration badge, fireworks presentation treatment, and date-matched favicon, touch icons, and PWA manifest. Seasonal artwork is bundled locally and works offline.
+
 ## New in v1.2
 
 - **Shared Scripture reference engine** (`public/bible-ref.js`) used by the reader, Search,
@@ -60,7 +65,7 @@ Open `http://localhost:4173`.
 ## Test
 
 ```bash
-npm test                  # smoke + QR round-trip + display auto-fit (no server needed)
+npm test                  # smoke + QR + auto-fit + quiz/seasonal tests (no server needed)
 node tests/integration.js # full remote/display flow (needs `npm start` running)
 npm run test:all          # everything
 ```
@@ -251,7 +256,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.0 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.0 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

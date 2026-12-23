@@ -9,9 +9,9 @@
   <meta property="og:description" content="The complete Bible reading, study, prayer and ministry platform." />
   <meta property="og:image" content="/assets/logo-hero.png" />
   <title>KINGDOM BIBLE</title>
-  <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" href="/favicon.png" />
-  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="manifest" href="/manifest.json" data-seasonal-manifest />
+  <link rel="icon" href="/favicon.png" data-seasonal-favicon />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" data-seasonal-touch />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -20,7 +20,7 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <button class="brand" data-route="home" aria-label="Kingdom Bible home">
-        <img src="/assets/logo.png" alt="" />
+        <img src="/assets/logo.png" alt="" data-seasonal-logo />
         <span><strong>KINGDOM</strong><small>BIBLE</small></span>
       </button>
       <nav id="desktopNav" class="side-nav"></nav>
@@ -31,8 +31,9 @@
     </aside>
 
     <header class="topbar">
-      <button class="mobile-brand" data-route="home"><img src="/assets/logo.png" alt="Kingdom Bible" /></button>
+      <button class="mobile-brand" data-route="home"><img src="/assets/logo.png" alt="Kingdom Bible" data-seasonal-logo /></button>
       <div class="crumb"><span id="pageEyebrow">KINGDOM BIBLE</span><strong id="pageTitle">Home</strong></div>
+      <div id="seasonalChip" class="seasonal-ribbon" hidden aria-live="polite"></div>
       <button id="commandBtn" class="command-trigger" aria-label="Open command search"><span>⌕</span><span>Search Scripture & tools</span><kbd>⌘ K</kbd></button>
       <div class="top-actions">
         <button id="themeBtn" class="icon-btn" aria-label="Change appearance">◐</button>
@@ -41,7 +42,7 @@
       </div>
     </header>
 
-    <main id="main" tabindex="-1"><div class="loading-screen"><img src="/assets/logo.png" alt=""/><span></span><p>Preparing the Word…</p></div></main>
+    <main id="main" tabindex="-1"><div class="loading-screen"><img src="/assets/logo.png" alt="" data-seasonal-logo /><span></span><p>Preparing the Word…</p></div></main>
 
     <nav id="mobileNav" class="mobile-nav" aria-label="Mobile navigation"></nav>
     <button id="quickBtn" class="quick-fab" aria-label="Quick actions">+</button>
@@ -53,6 +54,9 @@
   <script src="/qr.js" defer></script>
   <script src="/bible-ref.js" defer></script>
   <script src="/voice.js" defer></script>
+  <script src="/seasonal.js" defer></script>
+  <script src="/quiz-engine.js" defer></script>
+  <script src="/quiz-bank.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

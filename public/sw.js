@@ -1,8 +1,8 @@
-const VERSION='kingdom-bible-v1.2.0';
+const VERSION='kingdom-bible-v1.3.0';
 const SHELL=[
-  '/', '/index.html','/styles.css','/app.js','/qr.js','/hub-probe.js','/bible-ref.js','/voice.js','/remote.js','/remote.html',
-  '/search-worker.js','/offline.html','/manifest.json','/favicon.png',
-  '/assets/logo.png','/assets/logo-hero.png','/icons/icon-192.png','/icons/icon-512.png','/data/books.json',
+  '/', '/index.html','/styles.css','/app.js','/qr.js','/hub-probe.js','/bible-ref.js','/voice.js','/seasonal.js','/quiz-engine.js','/quiz-bank.js','/remote.js','/remote.html',
+  '/search-worker.js','/offline.html','/manifest.json','/manifest-christmas.json','/manifest-2027.json','/favicon.png','/favicon-christmas.png','/favicon-2027.png',
+  '/assets/logo.png','/assets/logo-hero.png','/assets/logo-christmas.png','/assets/logo-hero-christmas.png','/assets/logo-2027.png','/assets/logo-hero-2027.png','/assets/santa-hat.svg','/assets/fireworks-2027.svg','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-192-christmas.png','/icons/icon-512-christmas.png','/icons/maskable-512-christmas.png','/icons/icon-180-christmas.png','/icons/icon-192-2027.png','/icons/icon-512-2027.png','/icons/maskable-512-2027.png','/icons/icon-180-2027.png','/data/books.json',
   '/data/bibles/kjv/44.json','/data/bibles/kjv/42.json','/data/bibles/kjv/18.json'
 ];
 /* live routes must never be served from cache: a stale verse on a projector is worse than no verse */
