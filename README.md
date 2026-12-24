@@ -4,13 +4,15 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
-## New in v1.4.0
+## New in v1.4.1
 
 - **Supabase Auth owns member identity.** Email/password signup, sign-in, email confirmation, Google OAuth (only when configured), and recovery-link password changes use Supabase Auth. Render verifies Supabase access tokens and issues a short-lived HttpOnly account cookie. The administrator remains on the configured Render password flow; member passwords are not copied into the legacy scrypt store.
 - **Render remains authoritative for entitlements and billing.** Trials, subscriptions, Paystack, referral wallets, payouts, AI/voice allowances, and admin actions continue to be decided by the Render service. Existing accounts link to a Supabase identity only after a verified email matches; legacy password hashes are cleared when linked. New users receive a Render-managed trial after email verification.
 - **Private account-scoped workspace sync.** Profile/preferences, Bible reader position, bookmarks, highlights, notes, prayers, reading progress, quiz/study history, and presentation history save locally first and sync per Supabase user. Row-level security ties browser reads/writes to `auth.uid()`; offline changes queue locally and retry. Clearing a workspace clears the synced account workspace, while other accounts on a shared device remain isolated.
 - **Private server-store persistence option.** When `SUPABASE_SERVICE_ROLE_KEY` is configured on Render, the service bootstraps/mirrors its complete premium-store snapshot into the RLS-protected `kingdom_bible_server_state` table and mirrors linked entitlements into `account_entitlements`. This secret is server-only and is never emitted by the static build. Conflicting or unmarked account stores stop the cutover rather than silently selecting or overwriting either source.
-- **Auth redirect and release alignment.** Supabase must allow the Vercel reader and Render hub origins (plus localhost for development). Package, app, server, OpenAPI and service-worker release metadata are aligned at 1.4.0.
+- **Auth redirect and release alignment.** Supabase must allow the Vercel reader and Render hub origins (plus localhost for development). Package, app, server, OpenAPI and service-worker release metadata are aligned at 1.4.1.
+- **Branded auth and welcome email.** `supabase/templates/` contains branded Confirm signup and Recovery bodies. Supabase's live templates must still be pasted in the Dashboard; the project has no custom SMTP sender, so the sender line is intentionally unchanged. The Render account service sends a one-time branded welcome after verified sign-in when `EMAIL_API_*` is configured.
+- **Optional email campaigns.** Member settings save separate, explicit opt-ins for birthday/Christmas/Easter/New Year greetings and product updates. Birthday is month/day only; the user's IANA time zone controls the 9:00 AM local send window. Emails include category-specific one-click unsubscribe links; opening the landing page does not unsubscribe without a POST. Administrators can write and schedule product updates in the gated admin portal. The campaign log, delivery-status and consent-claim migrations are applied, but the five-minute Cron/Edge Function migration is not active; `EMAIL_CAMPAIGNS_ENABLED` defaults off until a verified transactional sender and scheduler deployment are ready. See `supabase/templates/README.md`.
 
 ### Supabase deployment checklist
 
@@ -175,8 +177,18 @@ Admin API security and payout/payment-summary behavior are covered by `tests/pre
 - **Password handling.** The sign-in form has show/hide. Sign-ins receive a revocable 30-day
   cookie that persists across refreshes and browser restarts; the browser stores only the email
   address — never the password.
-  Forgotten passwords use a one-time 6-digit code issued from the admin portal (no mail provider
-  is configured); codes are single-use, expire in 30 minutes, and are stored hashed.
+  Password recovery can send a one-time 6-digit code through the optional mail API when configured;
+  otherwise the admin-assisted recovery flow remains available. Codes are single-use, expire in 30
+  minutes, and are stored hashed.
+- **Auth email branding and welcome.** Branded Supabase Confirm signup and password-recovery
+  templates are in `supabase/templates/`; each keeps its secure confirmation URL. The current
+  Supabase project has no custom SMTP sender configured, so the default Supabase sender is
+  unchanged. Apply both templates in the Dashboard using `supabase/templates/README.md`. After the
+  first verified Supabase sign-in, the account service
+  sends a branded welcome once when its optional `EMAIL_API_KEY`, `EMAIL_FROM`, and `EMAIL_API_URL`
+  settings are configured; provider acceptance is recorded to avoid repeats. Optional campaign
+  settings, consent handling, local delivery, and the remaining activation steps are documented in
+  `supabase/templates/README.md`.
 - **Profile photos** are downscaled to 320px in the browser, then stored on the account so they
   follow the user to another device. Only PNG/JPEG/WebP data URLs under 512 KB are accepted.
 - **Update notifications.** When a new service worker finishes installing, the app shows an

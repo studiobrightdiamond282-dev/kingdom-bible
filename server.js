@@ -4,6 +4,7 @@
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),os=require('os');
 const REF=require('./public/bible-ref.js');
 const {buildStudyContext,formatStudyContext}=require('./server/study-context.js');
+const {campaignEmail,dueCelebrations,dueProductUpdate,productUpdateEmail}=require('./server/email-campaigns.js');
 const {SUPPORT_PHONE,SUPPORT_PHONE_DISPLAY,supportLink}=require('./config/site.js');
 const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 /* Dependency-free .env loader for local ministry servers. Deployment platforms
@@ -12,7 +13,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 const {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_GOOGLE_ENABLED}=require('./config/supabase.js');
 const SUPABASE_ORIGIN=(()=>{try{return new URL(SUPABASE_URL).origin}catch{return ''}})();
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.4.0';
+const APP='KINGDOM BIBLE',VERSION='1.4.1';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -341,7 +342,7 @@ const SUPABASE_ENTITLEMENTS_URL=SUPABASE_URL+'/rest/v1/account_entitlements';
 const AUTH_SESSION_TTL_MS=30*86400000;
 const premiumSessions=new Map();
 const sessionTokenHash=token=>crypto.createHash('sha256').update(String(token)).digest('hex');
-function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],analytics:{daily:{}}}}
+function blankPremiumStore(){return{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],emailAnnouncements:[],analytics:{daily:{}}}}
 function loadPremiumStore(){
   try{
     const store=Object.assign(blankPremiumStore(),JSON.parse(fs.readFileSync(PREMIUM_CONFIG.storePath,'utf8')));
@@ -353,7 +354,7 @@ function loadPremiumStore(){
 }
 function normalizePremiumStore(value){
   const store=Object.assign(blankPremiumStore(),value&&typeof value==='object'&&!Array.isArray(value)?value:{});
-  for(const key of ['users','transactions','withdrawals','audit','notifications','passwordResets','sessions'])if(!Array.isArray(store[key]))store[key]=[];
+  for(const key of ['users','transactions','withdrawals','audit','notifications','passwordResets','sessions','emailAnnouncements'])if(!Array.isArray(store[key]))store[key]=[];
   if(!store.analytics||typeof store.analytics!=='object'||Array.isArray(store.analytics))store.analytics={daily:{}};
   if(!store.analytics.daily||typeof store.analytics.daily!=='object'||Array.isArray(store.analytics.daily))store.analytics.daily={};
   if(!store._supabaseStore||typeof store._supabaseStore!=='object'||Array.isArray(store._supabaseStore))store._supabaseStore=null;
@@ -373,7 +374,7 @@ function restorePremiumSessionsFromStore(){
   }
 }
 restorePremiumSessionsFromStore();
-function hasPremiumStoreData(store){return['users','transactions','withdrawals','audit','notifications','passwordResets','sessions'].some(key=>Array.isArray(store?.[key])&&store[key].length>0)||Object.keys(store?.analytics?.daily||{}).length>0}
+function hasPremiumStoreData(store){return['users','transactions','withdrawals','audit','notifications','passwordResets','sessions','emailAnnouncements'].some(key=>Array.isArray(store?.[key])&&store[key].length>0)||Object.keys(store?.analytics?.daily||{}).length>0}
 function stampPremiumStore(store,source='render'){
   const previous=store._supabaseStore&&typeof store._supabaseStore==='object'?store._supabaseStore:{};
   store._supabaseStore={version:'premium-store-v1',source:previous.source||source,importedAt:previous.importedAt||new Date().toISOString(),savedAt:new Date().toISOString()};
@@ -801,7 +802,21 @@ function paystackCredentials(){
 }
 function loopbackTestUrl(url){return process.env.NODE_ENV==='test'&&['127.0.0.1','localhost','::1'].includes(url.hostname)}
 function secureProviderUrl(value){try{const url=new URL(value);return url.protocol==='https:'||loopbackTestUrl(url)}catch{return false}}
-function passwordResetEmailEnabled(){return!!(PREMIUM_CONFIG.emailApiKey&&PREMIUM_CONFIG.emailFrom&&secureProviderUrl(PREMIUM_CONFIG.emailApiUrl))}
+function emailProviderEnabled(){return!!(PREMIUM_CONFIG.emailApiKey&&PREMIUM_CONFIG.emailFrom&&secureProviderUrl(PREMIUM_CONFIG.emailApiUrl))}
+function passwordResetEmailEnabled(){return emailProviderEnabled()}
+function emailCampaignsEnabled(){return!!(emailProviderEnabled()&&SUPABASE_SERVICE_ROLE_KEY&&/^(1|true|yes|on)$/i.test(String(process.env.EMAIL_CAMPAIGNS_ENABLED||'')))}
+async function sendTransactionalEmail({to,subject,text,html,idempotencyKey='',headers={}}){
+  if(!emailProviderEnabled())throw new Error('Transactional email is not configured');
+  let url;try{url=new URL(PREMIUM_CONFIG.emailApiUrl)}catch{throw new Error('Email provider URL is invalid')}
+  if(!secureProviderUrl(url.href))throw new Error('Email provider endpoint must use HTTPS');
+  const requestHeaders={Authorization:'Bearer '+PREMIUM_CONFIG.emailApiKey,'Content-Type':'application/json'};
+  if(idempotencyKey)requestHeaders['Idempotency-Key']=String(idempotencyKey).slice(0,256);
+  const payload={from:PREMIUM_CONFIG.emailFrom,to:[String(to)],subject:String(subject),text:String(text),html:String(html)};
+  if(headers&&typeof headers==='object'&&!Array.isArray(headers)&&Object.keys(headers).length)payload.headers=headers;
+  const response=await fetch(url,{method:'POST',headers:requestHeaders,body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw new Error('Email provider returned HTTP '+response.status);
+  return true;
+}
 async function paystack(pathname,options={}){
   if(!paystackCredentials().ready)throw new Error(paystackCredentials().reason);
   const base=String(process.env.PAYSTACK_API_URL||'https://api.paystack.co').replace(/\/+$/,'');
@@ -823,14 +838,132 @@ function validPaystackSignature(raw,signature){
   return supplied.length===expected.length&&crypto.timingSafeEqual(expected,supplied);
 }
 async function sendPasswordResetEmail(email,code){
-  if(!passwordResetEmailEnabled())throw new Error('Password reset email is not configured');
-  let url;try{url=new URL(PREMIUM_CONFIG.emailApiUrl)}catch{throw new Error('Email provider URL is invalid')}
-  if(!secureProviderUrl(url.href))throw new Error('Email provider endpoint must use HTTPS');
   const textBody=`Your KINGDOM BIBLE password reset code is ${code}.\n\nEnter it in the password reset form within 30 minutes. If you did not request this, you can ignore this email.`;
-  const html=`<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#13213a"><p style="font-weight:bold;letter-spacing:.08em">KINGDOM BIBLE</p><h1 style="font-size:24px">Reset your password</h1><p>Use this one-time code to choose a new password:</p><p style="font-size:32px;font-weight:bold;letter-spacing:.25em;color:#9a7411">${code}</p><p>The code expires in 30 minutes and works once. If you did not request this, ignore this message.</p></div>`;
-  const r=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+PREMIUM_CONFIG.emailApiKey,'Content-Type':'application/json'},body:JSON.stringify({from:PREMIUM_CONFIG.emailFrom,to:[email],subject:'Your KINGDOM BIBLE password reset code',text:textBody,html}),signal:AbortSignal.timeout(15000)});
-  if(!r.ok)throw new Error('Email provider returned HTTP '+r.status);
-  return true;
+  const html=`<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:28px;color:#13213a"><img src="https://kingdom-bible-wine.vercel.app/assets/logo.png" width="64" height="64" alt="KINGDOM BIBLE" style="display:block;margin:0 auto 18px;border-radius:12px"><p style="text-align:center;font-weight:bold;letter-spacing:.08em">KINGDOM BIBLE</p><h1 style="font-size:24px;text-align:center">Reset your password</h1><p>Use this one-time code to choose a new password:</p><p style="font-size:32px;font-weight:bold;letter-spacing:.25em;color:#9a7411">${code}</p><p>The code expires in 30 minutes and works once. If you did not request this, ignore this message.</p></div>`;
+  return sendTransactionalEmail({to:email,subject:'Your KINGDOM BIBLE password reset code',text:textBody,html});
+}
+const welcomeEmailsInFlight=new Set();
+function emailHtmlText(value){return String(value??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function sendWelcomeEmailOnce(user){
+  const userId=String(user?.id||''),email=String(user?.email||'').trim().toLowerCase();
+  if(!userId||!email||user.welcomeEmailSentAt||!emailProviderEnabled()||welcomeEmailsInFlight.has(userId))return false;
+  welcomeEmailsInFlight.add(userId);
+  try{
+    const name=String(user.name||email.split('@')[0]||'Reader').trim().slice(0,80),safeName=emailHtmlText(name);
+    const subject='Welcome to KINGDOM BIBLE';
+    const text=`Hello ${name},\n\nWelcome to KINGDOM BIBLE. Your email is confirmed and your account is ready. We are glad you are here.\n\nOpen KINGDOM BIBLE: https://kingdom-bible-wine.vercel.app/\n\nRead, study, and grow at your own pace. If you did not create this account, please contact KINGDOM BIBLE support.`;
+    const html=`<!doctype html><html><body style="margin:0;background:#f4f6fa;font-family:Arial,sans-serif;color:#13213a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f6fa;padding:28px 12px"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #e5eaf2;border-radius:16px"><tr><td style="padding:32px;text-align:center"><img src="https://kingdom-bible-wine.vercel.app/assets/logo.png" width="72" height="72" alt="KINGDOM BIBLE" style="display:block;margin:0 auto 14px;border-radius:14px"><div style="font-size:13px;font-weight:bold;letter-spacing:2px;color:#9a7411">KINGDOM BIBLE</div><h1 style="font-size:27px;margin:20px 0 12px">Welcome, ${safeName}!</h1><p style="font-size:16px;line-height:1.7;margin:0 0 18px">Your email is confirmed and your account is ready. We are glad you are here.</p><p style="font-size:15px;line-height:1.7;margin:0 0 26px">Read, study, and grow at your own pace. Your private notes and reading progress can follow your account across devices.</p><a href="https://kingdom-bible-wine.vercel.app/" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#a77e12;color:#fff;text-decoration:none;font-weight:bold">Open KINGDOM BIBLE</a><p style="font-size:12px;line-height:1.6;color:#68758a;margin:26px 0 0">If you did not create this account, please contact KINGDOM BIBLE support.\nKINGDOM BIBLE · Read. Study. Understand. Live the Word.</p></td></tr></table></td></tr></table></body></html>`;
+    const idempotencyKey='kb-welcome-'+crypto.createHash('sha256').update(userId).digest('hex').slice(0,40);
+    await sendTransactionalEmail({to:email,subject,text,html,idempotencyKey});
+    user.welcomeEmailSentAt=new Date().toISOString();savePremiumStore();
+    audit('auth.welcome.email_sent',userId,{provider:'transactional'});
+    return true;
+  }catch(error){
+    console.error('[welcome email] Delivery failed; the next verified sign-in may retry:',String(error.message||error).slice(0,160));
+    return false;
+  }finally{welcomeEmailsInFlight.delete(userId)}
+}
+const EMAIL_CAMPAIGN_APP_URL='https://kingdom-bible-wine.vercel.app/';
+const EMAIL_CAMPAIGN_LOGO_URL='https://kingdom-bible-wine.vercel.app/assets/logo.png';
+const EMAIL_CAMPAIGN_UNSUBSCRIBE_URL='https://kingdom-bible.onrender.com/api/email/unsubscribe';
+let emailCampaignRunActive=false;
+function secureStringEqual(expected,provided){
+  const a=Buffer.from(String(expected||'')),b=Buffer.from(String(provided||''));
+  return a.length>0&&a.length===b.length&&crypto.timingSafeEqual(a,b);
+}
+async function emailCampaignRpc(name,args={}){
+  if(!SUPABASE_SERVICE_ROLE_KEY)throw Error('Email campaign database access is not configured');
+  const endpoint=new URL('/rest/v1/rpc/'+encodeURIComponent(name),SUPABASE_URL);
+  const response=await fetch(endpoint,{method:'POST',headers:serviceHeaders(),body:JSON.stringify(args),signal:AbortSignal.timeout(20000)});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw Error('Email campaign database request failed (HTTP '+response.status+')');
+  return data;
+}
+function emailUnsubscribeUrl(token){return EMAIL_CAMPAIGN_UNSUBSCRIBE_URL+'?token='+encodeURIComponent(String(token||''))}
+function emailUnsubscribePage(token,message,showButton){
+  const valid=/^[a-f0-9]{64}$/i.test(String(token||''));
+  const action='/api/email/unsubscribe?token='+encodeURIComponent(String(token||''));
+  const form=valid&&showButton?'<form method="post" action="'+escHtml(action)+'"><button type="submit">Unsubscribe from this email category</button></form>':'';
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Email preferences · KINGDOM BIBLE</title></head><body style="margin:0;background:#f4f6fa;font-family:Arial,sans-serif;color:#13213a"><main style="max-width:520px;margin:12vh auto;padding:28px;background:#fff;border:1px solid #e5eaf2;border-radius:14px;text-align:center"><img src="https://kingdom-bible-wine.vercel.app/assets/logo.png" width="64" height="64" alt="KINGDOM BIBLE"><p style="font-weight:bold;letter-spacing:.08em">KINGDOM BIBLE</p><h1 style="font-size:24px">Email preferences</h1><p>'+escHtml(message)+'</p>'+form+'</main></body></html>';
+}
+async function deliverEmailCampaign(task){
+  let claimed=false;
+  try{
+    claimed=await emailCampaignRpc('kb_claim_email_campaign_v2',{p_user_id:task.userId,p_campaign_key:task.campaignKey,p_category:task.category,p_unsubscribe_token:task.token});
+  }catch(error){return{status:'failed',error}}
+  if(claimed!==true)return{status:'skipped'};
+  try{
+    if(!/^[a-f0-9]{64}$/i.test(String(task.token||'')))throw Error('A valid one-click unsubscribe token is required before sending');
+    const message=task.message;
+    const unsubscribe=emailUnsubscribeUrl(task.token);
+    const idempotencyKey='kb-campaign-'+crypto.createHash('sha256').update(task.userId+'|'+task.campaignKey).digest('hex').slice(0,40);
+    await sendTransactionalEmail({
+      to:task.email,subject:message.subject,text:message.text,html:message.html,idempotencyKey,
+      headers:{'List-Unsubscribe':'<'+unsubscribe+'>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}
+    });
+    await emailCampaignRpc('kb_complete_email_campaign',{p_user_id:task.userId,p_campaign_key:task.campaignKey});
+    return{status:'sent'};
+  }catch(error){
+    try{await emailCampaignRpc('kb_fail_email_campaign',{p_user_id:task.userId,p_campaign_key:task.campaignKey,p_error:String(error.message||'Email delivery failed').slice(0,240)})}catch{}
+    return{status:'failed',error};
+  }
+}
+async function mapEmailCampaignTasks(tasks){
+  const results=[];let next=0;
+  const worker=async()=>{while(next<tasks.length){const index=next++;results[index]=await deliverEmailCampaign(tasks[index])}};
+  await Promise.all(Array.from({length:Math.min(6,tasks.length)},worker));
+  return results.reduce((summary,result)=>{summary[result.status]=(summary[result.status]||0)+1;return summary},{sent:0,failed:0,skipped:0});
+}
+async function runEmailCampaigns(){
+  if(emailCampaignRunActive)return{busy:true,scanned:0,sent:0,failed:0,skipped:0};
+  if(!SUPABASE_SERVICE_ROLE_KEY)throw Error('Supabase service access is not configured for email campaigns');
+  if(!emailProviderEnabled())throw Error('Transactional email is not configured');
+  emailCampaignRunActive=true;
+  try{
+    const recipients=await emailCampaignRpc('kb_email_campaign_recipients',{});
+    if(!Array.isArray(recipients))throw Error('Email campaign recipient query returned an invalid result');
+    const now=process.env.NODE_ENV==='test'&&process.env.KB_EMAIL_CAMPAIGN_NOW?new Date(process.env.KB_EMAIL_CAMPAIGN_NOW):new Date();
+    const celebrationTasks=[];
+    for(const recipient of recipients){
+      const preferences=recipient.email_preferences&&typeof recipient.email_preferences==='object'?recipient.email_preferences:{};
+      if(preferences.celebrationOptIn!==true)continue;
+      for(const due of dueCelebrations(preferences,now)){
+        const token=String(preferences.celebrationUnsubscribeToken||'');
+        celebrationTasks.push({
+          userId:String(recipient.user_id||''),email:String(recipient.email||''),token,category:due.category,campaignKey:due.campaignKey,
+          message:campaignEmail({kind:due.kind,name:recipient.display_name||recipient.email,unsubscribeUrl:emailUnsubscribeUrl(token),logoUrl:EMAIL_CAMPAIGN_LOGO_URL,appUrl:EMAIL_CAMPAIGN_APP_URL})
+        });
+      }
+    }
+    const celebrationSummary=await mapEmailCampaignTasks(celebrationTasks);
+    const updateSummaries=[];
+    for(const update of premiumStore.emailAnnouncements.filter(item=>item.status==='scheduled'&&Date.parse(item.scheduledAt||'')<=now.getTime())){
+      const tasks=[];
+      for(const recipient of recipients){
+        const preferences=recipient.email_preferences&&typeof recipient.email_preferences==='object'?recipient.email_preferences:{};
+        if(!dueProductUpdate(preferences,update.scheduledAt,now))continue;
+        const token=String(preferences.productUpdatesUnsubscribeToken||'');
+        tasks.push({
+          userId:String(recipient.user_id||''),email:String(recipient.email||''),token,category:'product_update',campaignKey:'product-update:'+String(update.id),
+          message:productUpdateEmail({subject:update.subject,message:update.message,name:recipient.display_name||recipient.email,unsubscribeUrl:emailUnsubscribeUrl(token),logoUrl:EMAIL_CAMPAIGN_LOGO_URL,appUrl:EMAIL_CAMPAIGN_APP_URL})
+        });
+      }
+      const summary=await mapEmailCampaignTasks(tasks);
+      const deliveryState=await emailCampaignRpc('kb_product_update_campaign_status',{p_campaign_key:'product-update:'+String(update.id)});
+      const pending=Math.max(0,Number(deliveryState?.pending)||0),permanentFailures=Math.max(0,Number(deliveryState?.failed)||0);
+      updateSummaries.push({id:update.id,...summary,pending,permanentFailures});
+      update.recipientCount=Math.max(0,Number(deliveryState?.sent)||0);
+      update.lastFailureCount=permanentFailures+summary.failed;
+      if(pending===0){
+        update.status=permanentFailures?'failed':'sent';
+        update.sentAt=new Date().toISOString();
+      }else update.lastAttemptAt=new Date().toISOString();
+      savePremiumStore();
+    }
+    const totalSent=celebrationSummary.sent+updateSummaries.reduce((sum,item)=>sum+item.sent,0);
+    if(totalSent)audit('email.campaign.batch_sent','scheduler',{sent:totalSent,celebration:celebrationSummary.sent,productUpdates:updateSummaries.length});
+    return{scanned:recipients.length,celebrations:celebrationSummary,productUpdates:updateSummaries};
+  }finally{emailCampaignRunActive=false}
 }
 /* AI providers on a free tier return 429/503 whenever demand spikes. Measured in
    production use: the very same request succeeded seconds after a 503, so a single
@@ -962,13 +1095,49 @@ async function requireRecaptcha(token,action,res){
   }
   return true;
 }
-function premiumPublic(){const payment=paystackCredentials(),captchaOn=recaptchaEnabled();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,aiReady:!!PREMIUM_CONFIG.aiApiKey,passwordResetEmailEnabled:passwordResetEmailEnabled(),adminLoginEnabled:!!(PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,recaptchaEnabled:captchaOn,recaptchaSiteKey:captchaOn?PREMIUM_CONFIG.recaptchaSiteKey:'',appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
+function premiumPublic(){const payment=paystackCredentials(),captchaOn=recaptchaEnabled();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,aiReady:!!PREMIUM_CONFIG.aiApiKey,passwordResetEmailEnabled:passwordResetEmailEnabled(),emailCampaignsEnabled:emailCampaignsEnabled(),adminLoginEnabled:!!(PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,recaptchaEnabled:captchaOn,recaptchaSiteKey:captchaOn?PREMIUM_CONFIG.recaptchaSiteKey:'',appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
 
 /* ---------- HTTP server ---------- */
 const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x'),p=u.pathname;
   try{
     if(!rate(req,res))return;
+    if(p==='/api/email/unsubscribe'){
+      const token=String(u.searchParams.get('token')||'').trim().slice(0,256);
+      res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
+      res.setHeader('Content-Security-Policy',"default-src 'none'; img-src https://kingdom-bible-wine.vercel.app; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+      if(req.method==='GET'){
+        const valid=/^[a-f0-9]{64}$/i.test(token);
+        const message=!valid?'This unsubscribe link is invalid or has expired.':'Viewing this page will not unsubscribe you. To stop this email category, select the button below. Email apps can also use the one-click unsubscribe control directly.';
+        const page=emailUnsubscribePage(token,message,valid);
+        res.setHeader('Content-Type','text/html; charset=utf-8');
+        return res.end(page);
+      }
+      if(req.method==='POST'){
+        const wantsHtml=/text\/html/i.test(String(req.headers.accept||''));
+        if(!token){
+          if(wantsHtml){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(emailUnsubscribePage('', 'This unsubscribe link is invalid or has expired.',false))}
+          return json(res,200,{ok:true,unsubscribed:false});
+        }
+        try{
+          const result=await emailCampaignRpc('kb_unsubscribe_email',{p_token:token});
+          if(wantsHtml){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(emailUnsubscribePage('',result?'You have been unsubscribed from this email category.':'This link may already be used or has expired.',false))}
+          return json(res,200,{ok:true,unsubscribed:!!result});
+        }catch{
+          if(wantsHtml){res.statusCode=503;res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(emailUnsubscribePage(token,'We could not update your preferences right now. Please try again.',true))}
+          return json(res,503,{ok:false,error:'Could not update email preferences right now'});
+        }
+      }
+      res.setHeader('Allow','GET, POST');return json(res,405,{ok:false,error:'Method not allowed'});
+    }
+    if(p==='/api/internal/email-campaigns/run'&&req.method==='POST'){
+      const bearer=String(req.headers.authorization||'').match(/^Bearer\s+(.+)$/i)?.[1]||'';
+      if(!SUPABASE_SERVICE_ROLE_KEY||!secureStringEqual(SUPABASE_SERVICE_ROLE_KEY,bearer))return json(res,401,{ok:false,error:'Scheduler authorization failed'});
+      await supabaseStoreInitialization;
+      if(!emailCampaignsEnabled())return json(res,503,{ok:false,error:'Email campaign delivery is not enabled'});
+      try{return json(res,200,{ok:true,...await runEmailCampaigns()})}
+      catch(error){console.error('[email campaigns] Scheduler run failed:',String(error.message||error).slice(0,180));return json(res,503,{ok:false,error:'Email campaigns could not be processed'})}
+    }
     /* Public health probe: no secrets, no stack traces. Consumed by /status and by
        uptime checks. `presentation` reports whether the live hub is reachable. */
     if(p==='/health')return json(res,200,{ok:true,app:APP,version:VERSION,presentation:'operational',sessionActive:!!session.code,listeners:session.listeners.size,uptime:Math.round(process.uptime()),serverTime:Date.now()});
@@ -1016,11 +1185,13 @@ const server=http.createServer(async(req,res)=>{
       if(active&&active.authProvider==='supabase'&&active.supabaseUserId===identity.id){
         createAuthSession(req,res,{userId:active.user.id,role:'user',email:active.user.email,authProvider:'supabase',supabaseUserId:identity.id});
         savePremiumStore();
+        void sendWelcomeEmailOnce(active.user);
         return json(res,200,{ok:true,user:publicUser(active.user)});
       }
       const account=linkSupabaseAccount(identity,requestedReferralCode);
       createAuthSession(req,res,{userId:account.user.id,role:'user',email:account.user.email,authProvider:'supabase',supabaseUserId:identity.id});
       savePremiumStore();
+      void sendWelcomeEmailOnce(account.user);
       return json(res,200,{ok:true,user:publicUser(account.user),created:account.created,linked:account.linked});
     }
     /* Paystack's signed webhook is the reliable activation path when a customer
@@ -1173,6 +1344,18 @@ const server=http.createServer(async(req,res)=>{
         res.setHeader('Content-Type','audio/wav');res.setHeader('Content-Length',out.length);res.setHeader('Cache-Control','no-store');res.setHeader('X-TTS-Remaining',String(remaining));
         return res.end(out);
       }catch(e){return json(res,502,{ok:false,error:e.message})}
+    }
+    if(p==='/api/admin/email-updates'&&['GET','POST'].includes(req.method)){
+      const admin=requireAdmin(req,res);if(!admin)return;
+      if(req.method==='GET')return json(res,200,{ok:true,deliveryEnabled:emailCampaignsEnabled(),items:(premiumStore.emailAnnouncements||[]).map(item=>({id:item.id,subject:item.subject,scheduledAt:item.scheduledAt,status:item.status,sentAt:item.sentAt||null,recipientCount:item.recipientCount||0,lastFailureCount:item.lastFailureCount||0,createdAt:item.createdAt}))});
+      const request=await body(req),subject=String(request?.subject||'').replace(/[\r\n]+/g,' ').trim().slice(0,120),message=String(request?.message||'').trim().slice(0,6000);
+      const scheduledAt=request?.scheduledAt?Date.parse(String(request.scheduledAt)):Date.now();
+      if(subject.length<4||!message||!Number.isFinite(scheduledAt))return json(res,400,{ok:false,error:'Provide a subject, message, and valid optional send time'});
+      if(scheduledAt>Date.now()+180*86400000)return json(res,400,{ok:false,error:'Product updates can be scheduled no more than 180 days ahead'});
+      const campaign={id:uid('email'),subject,message,scheduledAt:new Date(scheduledAt).toISOString(),status:'scheduled',createdAt:new Date().toISOString(),createdBy:admin.email};
+      premiumStore.emailAnnouncements.unshift(campaign);premiumStore.emailAnnouncements=premiumStore.emailAnnouncements.slice(0,100);savePremiumStore();
+      audit('admin.email_update.scheduled',admin.email,{campaignId:campaign.id,scheduledAt:campaign.scheduledAt});
+      return json(res,202,{ok:true,campaign:{id:campaign.id,subject:campaign.subject,scheduledAt:campaign.scheduledAt,status:campaign.status}});
     }
     if(p==='/api/admin/overview'&&req.method==='GET'){
       if(!requireAdmin(req,res))return;

@@ -52,6 +52,7 @@ async function waitForMail(delivered){for(let i=0;i<40&&!delivered.length;i++)aw
     const mail=delivered[0];
     assert.deepEqual(mail.to,['member@example.com']);assert.match(mail.from,/KINGDOM BIBLE/);
     assert.equal(mail.subject,'Your KINGDOM BIBLE password reset code');
+    assert(mail.html.includes('/assets/logo.png'),'password-reset HTML includes the public logo');assert(mail.html.includes('KINGDOM BIBLE'),'password-reset HTML includes the brand name');
     const code=(mail.text.match(/reset code is (\d{6})/)||[])[1];assert(code,'email contains the six-digit code');
     assert(!JSON.stringify(known.body).includes(code),'the HTTP response never exposes the recovery code');
     assert.equal(delivered.length,1,'unknown accounts must not receive mail');

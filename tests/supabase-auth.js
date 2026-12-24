@@ -24,6 +24,19 @@ async function call(base,pathName,{method='GET',headers={},body}={}){
   return{response,data,cookie:response.headers.get('set-cookie')||''};
 }
 function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=([^;]+)/)?.[1]||''}
+function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
+async function waitForWelcome(storePath,authId,deliveries,expectedCount){
+  const deadline=Date.now()+2500;
+  while(Date.now()<deadline){
+    try{
+      const store=JSON.parse(fs.readFileSync(storePath,'utf8'));
+      const user=store.users.find(entry=>entry.supabaseUserId===authId);
+      if(deliveries.length>=expectedCount&&user?.welcomeEmailSentAt)return user;
+    }catch{}
+    await delay(25);
+  }
+  throw Error('Welcome email was not delivered and recorded for '+authId);
+}
 
 (async()=>{
   const identities={
@@ -41,12 +54,25 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
     if(!identity){res.writeHead(401,{'content-type':'application/json'});return res.end(JSON.stringify({message:'Invalid token'}))}
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(identity));
   });
-  const authPort=await listen(authServer),mainPort=await freePort(),base='http://127.0.0.1:'+mainPort;
+  const deliveries=[];
+  const mailServer=http.createServer((req,res)=>{
+    const chunks=[];
+    req.on('data',chunk=>chunks.push(chunk));
+    req.on('end',()=>{
+      if(req.method!=='POST'||req.url!=='/emails'||req.headers.authorization!=='Bearer welcome-test-key'){
+        res.writeHead(401,{'content-type':'application/json'});return res.end(JSON.stringify({message:'Invalid mail request'}));
+      }
+      try{deliveries.push({mail:JSON.parse(Buffer.concat(chunks).toString('utf8')),idempotencyKey:req.headers['idempotency-key']||''})}
+      catch{res.writeHead(400);return res.end('{}')}
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({id:'test-email-'+deliveries.length}));
+    });
+  });
+  const authPort=await listen(authServer),mailPort=await listen(mailServer),mainPort=await freePort(),base='http://127.0.0.1:'+mainPort;
   const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'kb-supabase-auth-'));
   const storePath=path.join(tempDir,'premium-store.json');
   const child=spawn(process.execPath,[path.join(__dirname,'..','server.js')],{
     cwd:path.join(__dirname,'..'),stdio:['ignore','pipe','pipe'],
-    env:{...process.env,NODE_ENV:'test',PORT:String(mainPort),ADMIN_EMAIL:'owner@example.com',ADMIN_PASSWORD:'test-admin-password',SUPABASE_URL:'http://127.0.0.1:'+authPort,SUPABASE_ANON_KEY:'test-publishable-key',SUPABASE_SERVICE_ROLE_KEY:'',PREMIUM_STORE_PATH:storePath,ANALYTICS_ENABLED:'false'}
+    env:{...process.env,NODE_ENV:'test',PORT:String(mainPort),ADMIN_EMAIL:'owner@example.com',ADMIN_PASSWORD:'test-admin-password',SUPABASE_URL:'http://127.0.0.1:'+authPort,SUPABASE_ANON_KEY:'test-publishable-key',SUPABASE_SERVICE_ROLE_KEY:'',PREMIUM_STORE_PATH:storePath,ANALYTICS_ENABLED:'false',EMAIL_API_KEY:'welcome-test-key',EMAIL_FROM:'KINGDOM BIBLE <welcome@example.test>',EMAIL_API_URL:'http://127.0.0.1:'+mailPort+'/emails'}
   });
   let logs='';child.stdout.on('data',data=>logs+=data);child.stderr.on('data',data=>logs+=data);
   try{
@@ -61,6 +87,7 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
     const adminSupabase=await call(base,'/api/auth/supabase/session',{method:'POST',headers:{authorization:'Bearer administrator-access-token'},body:{}});
     assert.equal(adminSupabase.response.status,403,'the Supabase member bridge cannot grant administrator access');
 
+    assert.equal(deliveries.length,0,'unverified, invalid, and administrator identities must not receive member welcome mail');
     const created=await call(base,'/api/auth/supabase/session',{method:'POST',headers:{authorization:'Bearer verified-new-access-token'},body:{}});
     assert.equal(created.response.status,200,created.data.error||'verified Supabase users should receive the Render account session');
     assert.equal(created.data.user.authId,'auth-user-new');
@@ -68,8 +95,16 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
     assert.equal(created.data.user.id,created.data.user.legacyId,'Render keeps the legacy account identifier for billing references');
     assert.equal(created.data.user.authProvider,'supabase');
     assert.equal(created.data.user.status,'trial','new confirmed members get the Render-managed trial');
+    const welcomed=await waitForWelcome(storePath,'auth-user-new',deliveries,1);
+    assert.equal(deliveries[0].mail.subject,'Welcome to KINGDOM BIBLE');
+    assert.deepEqual(deliveries[0].mail.to,['new@example.com']);
+    assert.match(deliveries[0].mail.html,/assets\/logo\.png/);
+    assert.match(deliveries[0].mail.html,/Welcome, New Reader!/);
+    assert.match(deliveries[0].idempotencyKey,/^kb-welcome-[a-f0-9]{40}$/);
+    assert(welcomed.welcomeEmailSentAt,'successful delivery is saved on the member record');
     const referralJoin=await call(base,'/api/auth/supabase/session',{method:'POST',headers:{authorization:'Bearer verified-referral-access-token'},body:{referralCode:created.data.user.referralCode}});
     assert.equal(referralJoin.response.status,200,referralJoin.data.error||'the verified OAuth callback referral code should be accepted');
+    await waitForWelcome(storePath,'auth-user-referral',deliveries,2);
     const linkedStore=JSON.parse(fs.readFileSync(storePath,'utf8'));
     const inviter=linkedStore.users.find(user=>user.id===created.data.user.legacyId);
     const referred=linkedStore.users.find(user=>user.supabaseUserId==='auth-user-referral');
@@ -82,6 +117,8 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
 
     const renewed=await call(base,'/api/auth/supabase/session',{method:'POST',headers:{authorization:'Bearer verified-new-access-token',cookie:'kb_session='+firstCookie},body:{}});
     assert.equal(renewed.response.status,200);
+    await delay(75);
+    assert.equal(deliveries.length,2,'refreshing a signed-in session does not send another welcome');
     const secondCookie=cookieValue(renewed.cookie);assert(secondCookie&&secondCookie!==firstCookie,'renewal rotates the server cookie');
     const revokedOld=await call(base,'/api/auth/me',{headers:{cookie:'kb_session='+firstCookie}});
     assert.equal(revokedOld.data.user,null,'rotating a server cookie revokes its prior token');
@@ -94,6 +131,8 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
     const legacyId=legacy.data.user.id;
     const linked=await call(base,'/api/auth/supabase/session',{method:'POST',headers:{authorization:'Bearer verified-legacy-access-token'},body:{}});
     assert.equal(linked.response.status,200,linked.data.error||'verified matching email should link the legacy account');
+    const legacyWelcome=await waitForWelcome(storePath,'auth-user-legacy',deliveries,3);
+    assert(legacyWelcome.welcomeEmailSentAt,'a verified legacy-account sign-in receives and records one welcome');
     assert.equal(linked.data.user.id,legacyId,'linking preserves existing payment/referral identity');
     assert.equal(linked.data.user.authId,'auth-user-legacy');
     assert.equal(linked.data.user.authProvider,'supabase');
@@ -103,9 +142,9 @@ function cookieValue(header){return String(header).match(/(?:^|;\s*)kb_session=(
     assert.equal(persisted.passwordHash,'','legacy scrypt password hashes are cleared when Auth is linked');
     assert.equal(persisted.passwordSet,false,'legacy password login is disabled after linking');
     assert.equal((await call(base,'/api/auth/me',{headers:{cookie:'kb_session='+cookieValue(linked.cookie)}})).data.user.authId,'auth-user-legacy');
-    console.log('✓ Supabase bearer verification, confirmed-email linking, server cookie rotation, admin boundary, and legacy-hash clearing');
+    console.log('✓ Supabase bearer verification, one-time branded welcome delivery, confirmed-email linking, server cookie rotation, admin boundary, and legacy-hash clearing');
   }finally{
     child.kill('SIGTERM');await new Promise(resolve=>{if(child.exitCode!==null)return resolve();child.once('exit',resolve);setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL')},1500)});
-    await close(authServer);fs.rmSync(tempDir,{recursive:true,force:true});
+    await close(authServer);await close(mailServer);fs.rmSync(tempDir,{recursive:true,force:true});
   }
 })().catch(error=>{console.error(error);process.exitCode=1});

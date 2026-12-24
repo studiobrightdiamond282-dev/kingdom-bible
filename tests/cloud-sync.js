@@ -65,7 +65,7 @@ const cloud=window.KingdomCloudSync;
   assert.equal(new URL(oauth.redirectTo).searchParams.get('ref'),'KBREFER123','the tracked referral survives the external OAuth round trip');
   assert(authCallback===null,'auth listener is installed by the account shell, not by data serialization');
 
-  remote.profiles['auth-user-1']={id:'auth-user-1',display_name:'Cloud Reader',preferred_translation:'web',language_code:'en',accent:'en-NG',appearance_theme:'sepia',devotional_track:'adult',preferred_ministry_theme:'sunset',preferences:{fontSize:24}};
+  remote.profiles['auth-user-1']={id:'auth-user-1',display_name:'Cloud Reader',preferred_translation:'web',language_code:'en',accent:'en-NG',appearance_theme:'sepia',devotional_track:'adult',preferred_ministry_theme:'sunset',preferences:{fontSize:24,emailPreferences:{celebrationOptIn:true,productUpdatesOptIn:false,birthdayMonth:12,birthdayDay:25,timeZone:'Africa/Lagos'}}};
   remote.ministry_settings['auth-user-1']={user_id:'auth-user-1',church_name:'Cloud Church',speaker_name:'A. Pastor',sermon_title:'Grace',theme:'sunset'};
   remote.user_workspaces['auth-user-1']={user_id:'auth-user-1',bookmarks:{'John 3:16':{text:'cloud verse'},'Romans 8:28':{text:'remote'}},highlights:{},notes:{'John 3:16':{text:'remote note'}},prayer_entries:[{id:'prayer-cloud',title:'Church'}],reading_plan_progress:{year:{day:2}},reading_history:[{id:'history-cloud',ref:'John 3:16'}],reading_days:['2026-11-17'],chapters_read:['43:2'],favorites:{},devotional_done:[],quiz_stats:{best:80},custom_plans:[],presentation_history:[],study_history:[],last_reader:{book:43,chapter:3,translation:'web'}};
   const local={profile:{name:'Old local name',translation:'asv',fontSize:18},ministry:{church:'Local Church'},bookmarks:{'John 3:16':{text:'local version'},'Psalm 23:1':{text:'local'}},notes:{'Psalm 23:1':{text:'local note'}},prayers:[{id:'prayer-local',title:'Family'}],planProgress:{faith7:{day:1}},reader:{book:18,chapter:23,translation:'asv'},history:[],readingDays:[],chaptersRead:[],favorites:{},devotionalDone:[],quizStats:{plays:1},customPlans:[],presentationHistory:[],aiHistory:[]};
@@ -74,6 +74,8 @@ const cloud=window.KingdomCloudSync;
   assert.equal(merged.profile.name,'Cloud Reader','remote profile name should hydrate for a clean account');
   assert.equal(merged.profile.translation,'web','remote translation should hydrate');
   assert.equal(merged.profile.fontSize,24,'preference JSON should hydrate');
+  assert.equal(merged.profile.emailPreferences.celebrationOptIn,true,'campaign opt-in should hydrate from the private profile preference JSON');
+  assert.equal(merged.profile.emailPreferences.timeZone,'Africa/Lagos','recipient time zone should hydrate with the account profile');
   assert.equal(merged.ministry.church,'Cloud Church','ministry settings should hydrate');
   assert.equal(merged.bookmarks['John 3:16'].text,'cloud verse','remote duplicate should win when there is no pending local write');
   assert.equal(merged.bookmarks['Psalm 23:1'].text,'local','unuploaded local bookmark should be preserved');
@@ -86,11 +88,12 @@ const cloud=window.KingdomCloudSync;
   assert(calls.some(call=>call.table==='user_workspaces'&&call.options.onConflict==='user_id'));
   assert(events.some(event=>event.type==='kingdom-cloud-sync'),'cloud status events should be emitted');
 
-  const edited={...merged,notes:{...merged.notes,'John 3:16':{text:'new local edit'}}};
+  const edited={...merged,profile:{...merged.profile,emailPreferences:{...merged.profile.emailPreferences,productUpdatesOptIn:true}},notes:{...merged.notes,'John 3:16':{text:'new local edit'}}};
   assert.equal(cloud.schedule(edited),true,'local-first mutations should queue for cloud save');
   assert.equal(cloud.status().hasPending,true,'pending edits should be visible in status');
   await new Promise(resolve=>setTimeout(resolve,1050));
   assert.equal(remote.user_workspaces['auth-user-1'].notes['John 3:16'].text,'new local edit','debounced changes should reach the authenticated workspace row');
+  assert.equal(remote.profiles['auth-user-1'].preferences.emailPreferences.productUpdatesOptIn,true,'campaign consent should persist through the private profile preferences upsert');
   assert.equal(cloud.status().hasPending,false,'successfully saved pending work should be cleared');
 
   currentSession={access_token:'test-access-token-user-2',user:{id:'auth-user-2',email:'other@example.com',user_metadata:{display_name:'Other'}}};

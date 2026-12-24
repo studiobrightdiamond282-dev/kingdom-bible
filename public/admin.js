@@ -14,11 +14,13 @@ const tabs=[
   {id:'payments',label:'Payments'},
   {id:'referrals',label:'Referrals'},
   {id:'withdrawals',label:'Payouts'},
+  {id:'email-updates',label:'Email updates'},
   {id:'notifications',label:'Alerts'},
   {id:'activity',label:'Activity'},
   {id:'analytics',label:'Analytics'}
 ];
 let data=null,busy=false,lastLoaded=null,loadError='',modalSubmit=null,modalGeneration=0,returnFocus=null;
+let emailUpdateData={items:[],deliveryEnabled:false},emailUpdatesLoading=false,emailUpdatesError='',emailUpdateSaving=false;
 const view={tab:'overview',accountQuery:'',accountStatus:'all',accountAuth:'all',accountSort:'createdAt',accountDir:-1,
   accountPage:0,paymentQuery:'',paymentStatus:'all',referralQuery:'',withdrawalQuery:'',withdrawalStatus:'pending',
   notificationFilter:'unread',activityQuery:'',activityPage:0};
@@ -108,11 +110,33 @@ function panelContent(){
     case 'payments':return paymentsPanel();
     case 'referrals':return referralsPanel();
     case 'withdrawals':return withdrawalsPanel();
+    case 'email-updates':return emailUpdatesPanel();
     case 'notifications':return notificationsPanel();
     case 'activity':return activityPanel();
     case 'analytics':return analyticsPanel();
     default:return overviewPanel();
   }
+}
+function emailUpdatesPanel(){
+  const items=Array.isArray(emailUpdateData.items)?emailUpdateData.items:[];
+  const rows=items.length?items.map(item=>
+    '<article class="admin-email-update"><div class="admin-email-update-head"><div><h4>'+esc(item.subject||'Product update')+'</h4><p>Earliest release: '+esc(dateTime(item.scheduledAt))+'</p></div>'+statusPill(item.status)+'</div><div class="admin-email-update-meta"><span>'+esc(Number(item.recipientCount||0))+' delivered</span><span>'+esc(Number(item.lastFailureCount||0))+' delivery failures</span>'+(item.sentAt?'<span>Completed '+esc(dateTime(item.sentAt))+'</span>':'')+'</div></article>'
+  ).join(''):emptyState('✉','No product updates scheduled','Create an announcement below. Only members who opted into product and feature emails will receive it.');
+  const deliveryMessage=emailUpdatesLoading?'Loading email delivery status…':emailUpdateData.deliveryEnabled
+    ?'Email sending is enabled on this account service. Confirm the background scheduler is deployed before relying on scheduled delivery.'
+    :'Email sending is disabled. Announcements remain queued and no campaign email will be sent until a verified sender and the campaign enable flag are configured.';
+  return '<section class="admin-card"><div class="admin-section-head"><div><h3>Product &amp; feature announcements</h3><p>Recipients receive these only when they have separately opted in.</p></div><button type="button" class="secondary-btn small-btn" data-action="refresh-email-updates"'+(emailUpdatesLoading?' disabled':'')+'>Refresh list</button></div>'+
+    '<p class="admin-context">'+esc(deliveryMessage)+'</p>'+
+    (emailUpdatesError?'<p class="admin-login-error" role="alert">'+esc(emailUpdatesError)+'</p>':'')+
+    '<form id="adminEmailUpdateForm" class="admin-email-form"><label class="admin-form-field"><span>Subject</span><input name="subject" maxlength="120" minlength="4" required placeholder="A new Bible study feature"></label><label class="admin-form-field"><span>Message</span><textarea name="message" maxlength="6000" rows="7" required placeholder="Share a concise product or feature update."></textarea></label><label class="admin-form-field"><span>Earliest release time (optional)</span><input name="scheduledAt" type="datetime-local" aria-describedby="adminEmailScheduleHelp"></label><small id="adminEmailScheduleHelp" class="admin-context">Leave blank to schedule now. Each eligible subscriber receives the message at 9:00 AM in their saved time zone, on the first local 9:00 AM after this release time.</small><button type="submit" class="primary-btn"'+(emailUpdateSaving||emailUpdatesLoading?' disabled':'')+'>'+(emailUpdateSaving?'Scheduling…':'Schedule product update')+'</button></form></section>'+
+    '<section class="admin-card"><div class="admin-section-head"><div><h3>Campaign queue</h3><p>Most recent announcements first · '+esc(items.length)+' loaded</p></div></div><div class="admin-email-update-list">'+rows+'</div></section>';
+}
+async function refreshEmailUpdates(){
+  if(emailUpdatesLoading)return;
+  emailUpdatesLoading=true;emailUpdatesError='';render();
+  try{emailUpdateData=await api('/api/admin/email-updates');}
+  catch(error){emailUpdatesError=error.message||'Could not load product update campaigns.';}
+  finally{emailUpdatesLoading=false;if(view.tab==='email-updates')render();}
 }
 function overviewPanel(){
   const s=summary(),payments=data.transactions||[],withdrawals=data.withdrawals||[],audit=data.audit||[];
@@ -525,11 +549,12 @@ function bind(){
   if(!app)return;
   app.addEventListener('click',async event=>{
     const tab=event.target.closest('[data-tab]');
-    if(tab){view.tab=tab.dataset.tab;render();document.querySelector('[data-tab="'+view.tab+'"]')?.focus();return;}
+    if(tab){view.tab=tab.dataset.tab;render();document.querySelector('[data-tab="'+view.tab+'"]')?.focus();if(view.tab==='email-updates')void refreshEmailUpdates();return;}
     const action=event.target.closest('[data-action]');
     if(action){
       const id=action.dataset.user||action.dataset.id;
       switch(action.dataset.action){
+        case 'refresh-email-updates':void refreshEmailUpdates();break;
         case 'grant':openGrant(id);break;
         case 'revoke-grant':openRevokeGrant(id);break;
         case 'reset-code':openResetCode(id);break;
@@ -551,6 +576,29 @@ function bind(){
     if(event.target.id==='adminRefresh'||event.target.id==='adminRetry'){refresh();return;}
     if(event.target.id==='adminLogout')logout();
     if(event.target.id==='accountSortDirection'){view.accountDir*=-1;view.accountPage=0;render();$('#accountSortDirection')?.focus();}
+  });
+  app.addEventListener('submit',async event=>{
+    const form=event.target;
+    if(form.id!=='adminEmailUpdateForm')return;
+    event.preventDefault();
+    if(emailUpdateSaving)return;
+    const subject=String(form.elements.subject.value||'').trim();
+    const message=String(form.elements.message.value||'').trim();
+    const scheduledInput=String(form.elements.scheduledAt.value||'').trim();
+    const button=form.querySelector('button[type="submit"]');
+    emailUpdateSaving=true;
+    if(button){button.disabled=true;button.textContent='Scheduling…'}
+    try{
+      const payload={subject,message};
+      if(scheduledInput){const scheduled=new Date(scheduledInput);if(!Number.isFinite(scheduled.getTime()))throw Error('Choose a valid release date and time.');payload.scheduledAt=scheduled.toISOString()}
+      await api('/api/admin/email-updates',{method:'POST',body:JSON.stringify(payload)});
+      form.reset();emailUpdateSaving=false;toast('Product update queued for opted-in readers.','success');
+      await refreshEmailUpdates();
+    }catch(error){
+      emailUpdateSaving=false;
+      if(button){button.disabled=false;button.textContent='Schedule product update'}
+      toast(error.message||'Could not schedule the product update.','error');
+    }
   });
   app.addEventListener('input',event=>{
     const input=event.target;
@@ -580,7 +628,7 @@ function bind(){
     else if(event.key==='Home')next=0;
     else if(event.key==='End')next=tabs.length-1;
     else return;
-    event.preventDefault();view.tab=tabs[next].id;render();document.querySelector('[data-tab="'+view.tab+'"]')?.focus();
+    event.preventDefault();view.tab=tabs[next].id;render();document.querySelector('[data-tab="'+view.tab+'"]')?.focus();if(view.tab==='email-updates')void refreshEmailUpdates();
   });
 }
 function bindModal(){
