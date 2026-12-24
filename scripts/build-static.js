@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SUPPORT_PHONE, SUPPORT_PHONE_DISPLAY, supportLink } = require('../config/site.js');
+const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_GOOGLE_ENABLED } = require('../config/supabase.js');
 
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'public');
@@ -37,6 +38,18 @@ for (const name of ['privacy.html', 'refund.html']) {
   }
   fs.writeFileSync(file, html);
 }
+
+/* The URL and publishable key are public by design. Never include a Supabase
+   secret/service-role key in this browser file; Render receives that separately. */
+const browserConfig = {
+  supabaseUrl: String(process.env.SUPABASE_URL || SUPABASE_URL).trim().replace(/\/+$/, ''),
+  supabaseAnonKey: String(process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || SUPABASE_PUBLISHABLE_KEY).trim(),
+  supabaseGoogleEnabled: SUPABASE_GOOGLE_ENABLED
+};
+if (!/^https:\/\//.test(browserConfig.supabaseUrl) || !browserConfig.supabaseAnonKey) {
+  throw new Error('Static build needs SUPABASE_URL and the public SUPABASE_ANON_KEY');
+}
+fs.writeFileSync(path.join(output, 'runtime-config.js'), `window.KB_RUNTIME_CONFIG=Object.freeze(${JSON.stringify(browserConfig)});\n`);
 
 const admin = fs.readFileSync(path.join(output, 'admin.html'), 'utf8');
 if (!admin.includes('https://kingdom-bible.onrender.com/?admin=1') || /<form\b|admin\.js/.test(admin)) {

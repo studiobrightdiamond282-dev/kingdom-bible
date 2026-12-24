@@ -10,13 +10,18 @@ const start=source.indexOf('function accountStorageKey(u){');
 const end=source.indexOf('\nfunction save(){',start);
 assert(start>=0&&end>start,'account-scoped storage helpers are defined');
 const helpers=source.slice(start,end);
+const applyStart=source.indexOf('function applyAccount(u){');
+const applyEnd=source.indexOf('\nasync function hydrateAccountWorkspace',applyStart);
+assert(applyStart>=0&&applyEnd>applyStart,'account state application helper is defined');
+const accountApply=source.slice(applyStart,applyEnd);
 const DEFAULT={profile:{name:'',theme:'dark'},notes:{},prayers:[],bookmarks:{},history:[],presentationHistory:[],ministry:{timer:{running:false,startedAt:null,elapsedMs:0}}};
 function makeHarness(){
-  const data=new Map(),toasts=[];let cleared=0;
+  const data=new Map(),toasts=[];let cleared=0,cloudCleared=0;
   const merge=(target,source)=>{for(const key of Object.keys(source||{})){const value=source[key];if(value&&typeof value==='object'&&!Array.isArray(value)&&target[key]&&typeof target[key]==='object'&&!Array.isArray(target[key]))merge(target[key],value);else target[key]=value}return target};
   const context={
     LS:'kingdomBible.v1',activeStorageKey:'kingdomBible.v1',DEFAULT,
-    state:JSON.parse(JSON.stringify(DEFAULT)),selectedVerse:{ref:'Psalm 23:1'},searchState:{query:'old',results:[1]},
+    window:{__kbAccountRevision:0,KingdomCloudSync:{clearIdentity:()=>cloudCleared++,queueImport:(userId,state)=>{context.queuedImport={userId,state:JSON.parse(JSON.stringify(state))};return true}}},
+    state:JSON.parse(JSON.stringify(DEFAULT)),accountState:{},syncIdentity(user){if(user&&user.name)context.state.profile.name=user.name},selectedVerse:{ref:'Psalm 23:1'},searchState:{query:'old',results:[1]},
     bookCache:new Map([['kjv:0',{}]]),bookPending:new Map([['kjv:0',Promise.resolve()]]),serviceTimerInterval:7,
     localStorage:{getItem:key=>data.has(key)?data.get(key):null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)},
     cloneDefault:()=>JSON.parse(JSON.stringify(DEFAULT)),
@@ -26,8 +31,8 @@ function makeHarness(){
     toast:(...args)=>toasts.push(args),
   };
   vm.createContext(context);
-  vm.runInContext(`${helpers}\nglobalThis.accountStorageKey=accountStorageKey;globalThis.switchAccountStorage=switchAccountStorage;`,context,{filename:'account-storage.js'});
-  return{context,data,toasts,get cleared(){return cleared}};
+  vm.runInContext(`let accountStorageImportedLegacy=false;${helpers}\n${accountApply}\nglobalThis.accountStorageKey=accountStorageKey;globalThis.switchAccountStorage=switchAccountStorage;globalThis.applyAccount=applyAccount;globalThis.wasLegacyImported=()=>accountStorageImportedLegacy;`,context,{filename:'account-storage.js'});
+  return{context,data,toasts,get cleared(){return cleared},get cloudCleared(){return cloudCleared}};
 }
 
 const h=makeHarness(),c=h.context;
@@ -70,6 +75,16 @@ assert.equal(c.state.notes['Proverbs 3:5'],undefined,'member accounts cannot see
 c.switchAccountStorage(null);
 assert.equal(c.state.notes['John 3:16'].text,'Old unassigned note','administrator sign-out restores legacy data without moving it');
 assert.equal(c.accountStorageKey({id:'user/one'}),'kingdomBible.v1:user%2Fone','special characters cannot collide with key delimiters');
+assert.equal(h.cloudCleared,7,'every account boundary clears the previous cloud-sync identity');
+const linked=makeHarness(),legacyAccountState={profile:{translation:'web',fontSize:17},notes:{'John 3:16':{text:'legacy account note'}}};
+linked.data.set('kingdomBible.v1:usr_legacy',JSON.stringify(legacyAccountState));
+linked.context.applyAccount({id:'usr_legacy',authId:'supabase-user-id',legacyId:'usr_legacy',email:'legacy@example.invalid',name:'Legacy Reader'});
+assert.equal(linked.context.wasLegacyImported(),false,'the import flag clears once the state has been queued');
+assert.equal(linked.context.state.profile.translation,'web','legacy account settings are available before cloud hydration');
+assert.equal(linked.context.queuedImport.userId,'supabase-user-id','legacy data is queued under the verified Supabase identity, not the Render account id');
+assert.equal(linked.context.queuedImport.state.profile.name,'Legacy Reader','the import queue includes the current verified account profile before hydration');
+assert.equal(linked.context.queuedImport.state.notes['John 3:16'].text,'legacy account note','the import queue contains legacy workspace data');
+assert(/if\(u&&accountStorageImportedLegacy\)\{window\.KingdomCloudSync\?\.queueImport\?\.\(u\.authId\|\|u\.id,state\)/.test(source),'copied legacy account data is queued under the Supabase identity before hydration');
 assert(source.includes('switchAccountStorage(u);'),'the account callback applies storage isolation before rendering account details');
 assert(source.includes('localStorage.removeItem(activeStorageKey)'),'Clear local data removes only the active account namespace');
 assert(!/localStorage\.removeItem\(LS\)/.test(source),'clearing one account cannot erase or expose another account’s local data');

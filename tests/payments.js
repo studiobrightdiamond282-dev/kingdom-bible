@@ -133,8 +133,16 @@ let base='';
     assert(!JSON.stringify(adminOverview.body.transactions).includes(SECRET_KEY),'payment credentials must never reach the admin browser');
 
     /* Production must fail closed on Paystack test keys unless an isolated staging
-       environment explicitly opts in. */
+       environment explicitly opts in. Seed a minimal linked member session because
+       production correctly disables legacy password registration. */
     const blockedPort=await freePort(),blockedStore=path.join(os.tmpdir(),`kingdom-bible-payments-blocked-${process.pid}.json`);
+    const blockedToken=crypto.randomBytes(32).toString('hex'),blockedUserId='usr_prodtest',blockedNow=Date.now();
+    const blockedEmail='staging@example.com',blockedAuthId='supabase-prodtest-user';
+    fs.writeFileSync(blockedStore,JSON.stringify({
+      users:[{id:blockedUserId,email:blockedEmail,name:'Staging',passwordHash:'',passwordSet:false,role:'user',referralCode:'KBPRODTEST',referredBy:'',referralRewarded:false,trialStartedAt:blockedNow,trialEndsAt:blockedNow+30*86400000,subscription:null,wallet:{balance:0,ledger:[]},ai:{month:'',used:0},supabaseUserId:blockedAuthId,authProvider:'supabase',supabaseLinkedAt:new Date(blockedNow).toISOString(),createdAt:new Date(blockedNow).toISOString()}],
+      sessions:[{tokenHash:crypto.createHash('sha256').update(blockedToken).digest('hex'),userId:blockedUserId,role:'user',email:blockedEmail,createdAt:blockedNow,expiresAt:blockedNow+12*60*60*1000,persistent:true,authProvider:'supabase',supabaseUserId:blockedAuthId}],
+      transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],analytics:{daily:{}}
+    }));
     const blockedChild=spawn(process.execPath,['server.js'],{cwd:root,env:{...process.env,NODE_ENV:'production',PORT:String(blockedPort),PREMIUM_STORE_PATH:blockedStore,PAYSTACK_PUBLIC_KEY:PUBLIC_KEY,PAYSTACK_SECRET_KEY:SECRET_KEY,PAYSTACK_ALLOW_TEST_MODE:'',EMAIL_API_KEY:'',EMAIL_FROM:'',AI_API_KEY:''},stdio:['ignore','ignore','pipe']});
     let blockedLogs='';blockedChild.stderr.on('data',b=>blockedLogs+=b);
     const blockedBase='http://127.0.0.1:'+blockedPort;
@@ -144,9 +152,9 @@ let base='';
       const blockedCfg=await(await fetch(blockedBase+'/api/premium/config')).json();
       assert.equal(blockedCfg.paystackReady,false,'test keys stay disabled on production unless explicitly allowed');
       assert.equal(blockedCfg.paystackPublicKey,'');
-      const blockedSignup=await fetch(blockedBase+'/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'staging@example.com',password:'password-staging'})});
-      const blockedCookie=(blockedSignup.headers.get('set-cookie')||'').match(/kb_session=[^;]+/)?.[0]||'';
-      const blockedCheckout=await fetch(blockedBase+'/api/payments/initialize',{method:'POST',headers:{'content-type':'application/json',cookie:blockedCookie},body:JSON.stringify({plan:'silver'})});
+      const disabledSignup=await fetch(blockedBase+'/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'staging@example.com',password:'password-staging'})});
+      assert.equal(disabledSignup.status,410,'production disables legacy Render member signup');
+      const blockedCheckout=await fetch(blockedBase+'/api/payments/initialize',{method:'POST',headers:{'content-type':'application/json',cookie:'kb_session='+blockedToken},body:JSON.stringify({plan:'silver'})});
       assert.equal(blockedCheckout.status,503,'a production install with test keys cannot start checkout');
       assert.match((await blockedCheckout.json()).error,/Paystack test mode is disabled/);
     }finally{blockedChild.kill('SIGTERM');try{fs.unlinkSync(blockedStore)}catch{}}

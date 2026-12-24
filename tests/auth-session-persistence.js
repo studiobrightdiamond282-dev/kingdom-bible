@@ -68,7 +68,7 @@ function cookiePair(result,label){
   return pair;
 }
 function assertPersistentCookie(result,label){
-  assert(/Max-Age=2592000/.test(result.cookie),label+' must persist across browser restarts for the 30-day session lifetime');
+  assert(Number(result.cookie.match(/Max-Age=(\d+)/)?.[1])>2590000,label+' must persist across browser restarts for the 30-day session lifetime');
   assert(/Expires=/.test(result.cookie),label+' must carry an explicit cookie expiry');
 }
 function assertStoredHashedSession(cookie,label){

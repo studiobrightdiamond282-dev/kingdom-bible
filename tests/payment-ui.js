@@ -128,7 +128,7 @@ function harness(api){
     assert(memberProfile.markup.includes('id="walletPanel"'),'member wallet remains visible in Profile');
     assert(source.includes("const pendingRef=new URLSearchParams(location.search).get('ref')||'';"),'the signup form reads the referral code from the shared URL');
     assert(source.includes("referralCode:root().querySelector('#authReferral')?.value||pendingRef"),'email signup submits the captured referral code');
-    assert(source.includes("new URLSearchParams(location.search).get('ref') || ''"),'Google signup submits the captured referral code too');
+    assert(source.includes("signInWithGoogle({referralCode})")&&source.includes("new URLSearchParams(location.search).get('ref') || ''"),'Google signup carries the captured referral code through its Supabase OAuth redirect');
     const codeMissing=profileReferral({signedIn:true,role:'user'});
     assert.equal(codeMissing.url,'','a missing member code never falls back to the generic URL');
     assert.match(codeMissing.markup,/no personal referral code/);

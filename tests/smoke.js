@@ -159,7 +159,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.3.3','package.json version');
+assert.equal(pkg.version,'1.4.0','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
@@ -181,7 +181,7 @@ assert(/if\(!accountState\.signedIn\)\{[\s\S]*?showSignInGate\(\);[\s\S]*?return
 assert(/presenting\(\)\)[\s\S]*?renderPresentation\(\);return/.test(initSrc),'the capture-only audience display remains usable for projection');
 assert(/data-open-auth="register"/.test(app)&&/data-open-auth="login"/.test(app),'the account gate offers both registration and sign-in');
 assert(/New accounts receive a 30-day free trial/.test(app),'the gate explains the included free month');
-assert(/Notes, prayers, bookmarks and reading progress stay on this device, are kept separate for each signed-in account, and are not synced between devices/.test(app),'the gate accurately discloses on-device account-partitioned data and no cross-device sync');
+assert(/Your notes, prayers, bookmarks and reading progress are saved on this device first, then synced to your account when you are online/.test(app),'the gate accurately discloses local-first account workspace sync');
 assert(/Sign-in is required before opening the reader/.test(fs.readFileSync(path.join(pub,'offline.html'),'utf8')),'the offline fallback must not promise access that requires account verification');
 assert(!/Bible reading is free/.test(app),'signed-out users must not be promised guest reader access');
 assert(/registerPWA\(\);networkStatus\(\);/.test(initSrc),'the service worker and network status still initialize while the gate is shown');

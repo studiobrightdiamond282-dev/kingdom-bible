@@ -4,7 +4,8 @@
 'use strict';
 const root=()=>document.querySelector('#modalRoot');
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-let config=null,user=null,googleReady=null,configPromise=null,recaptchaReady=null,recaptchaSiteKey='',apiState='unknown',paymentVerification=null,userRevision=0;
+let config=null,user=null,configPromise=null,recaptchaReady=null,recaptchaSiteKey='',apiState='unknown',paymentVerification=null,userRevision=0;
+let authListenerPromise=null,authSubscription=null,authBridgeFlight=null,authFlowActive=false,suppressAuthEvents=false,loadError='';
 function setUser(next){user=next||null;userRevision++;return user}
 /* Support contact is served by the server (/api/premium/config) so the number is defined
    in exactly one place. The literal below is only a fallback for the first paint, before
@@ -22,121 +23,20 @@ function referralLink(){
 function sharePayload(text){
   return text+'\n\nJoin me on KINGDOM BIBLE:\n'+referralLink();
 }
-/* Loaded on demand, only when someone actually opens sign-in. Putting
-   accounts.google.com in the page on every load would slow the app and hand Google
-   a request for every reader who never signs in. */
-/* Make sure the config is actually in hand before judging it. app.js paints the
-   sign-in gate as soon as /api/auth/me resolves, and load() swallows its own
-   errors, so on a flaky phone connection `config` could still be null here even
-   though the server is perfectly healthy. Concurrent callers share one request. */
-async function ensureConfig(){
-  if(config&&config.googleClientId)return config;
-  if(!configPromise)configPromise=load().finally(()=>{configPromise=null});
-  return configPromise;
-}
-/* The old version cached a REJECTED promise forever, so one early failure poisoned
-   Google sign-in for the whole page session with no way back except a reload. A
-   failure now clears the cache so a retry can genuinely succeed. */
-function loadGoogle(){
-  if(googleReady)return googleReady;
-  googleReady=(async()=>{
-    const c=await ensureConfig();
-    if(c&&c.googleSignInEnabled===false)throw Error('Google sign-in is switched off for this deployment. Please sign in with your email and password.');
-    if(!c?.googleClientId)throw Error('Google sign-in is unavailable. Please sign in with your email and password.');
-    if(window.google?.accounts?.id)return window.google.accounts.id;
-    await new Promise((res,rej)=>{
-      const s=document.createElement('script');
-      s.src='https://accounts.google.com/gsi/client';s.async=true;
-      s.onload=res;
-      s.onerror=()=>rej(Error('Google sign-in could not load. Check your connection, or sign in with your email and password.'));
-      document.head.append(s);
-    });
-    if(!window.google?.accounts?.id)throw Error('Google sign-in could not load. Check your connection, or sign in with your email and password.');
-    return window.google.accounts.id;
-  })();
-  googleReady.catch(()=>{googleReady=null});
-  return googleReady;
-}
-/* Renders Google's own button into `mount`. The credential is posted to our server,
-   which verifies it against Google — the browser is never trusted for the email.
-
-   When the deployment has Google sign-in switched off, render a plain explanation
-   instead of the button. Tapping "Continue with Google" when the OAuth consent
-   screen is "Internal" opens Google's own error page ("Error 403: org_internal")
-   which we cannot intercept, style or explain — the user is simply stranded. */
-function googleButton(mount) {
-  const host =
-    mount ||
-    root().querySelector('#googleMount');
-
-  if (!host) return;
-
-  host.innerHTML = '';
-
-  if (config && config.googleSignInEnabled === false) {
-    host.innerHTML =
-      '<p class="gate-note">Google sign-in is switched off for this deployment. Use your email and password below.</p>';
-
-    return;
-  }
-
-  loadGoogle()
-    .then(api => {
-      api.initialize({
-        client_id: config.googleClientId,
-
-        callback: async response => {
-          let errorBox =
-            host.querySelector('.premium-form-error');
-
-          if (!errorBox) {
-            errorBox = document.createElement('div');
-            errorBox.className = 'premium-form-error';
-          }
-
-          try {
-            const token=await recaptchaToken('google_signin');
-            const data = await apiPost('/api/auth/google', {
-              credential: response.credential,
-              recaptchaToken:token,
-              referralCode:
-                new URLSearchParams(location.search).get('ref') || ''
-            });
-
-            setUser(data.user);
-            await afterAuth(user);
-          } catch (error) {
-            if (!errorBox.parentNode) {
-              host.append(errorBox);
-            }
-
-            errorBox.textContent =
-              error.message ||
-              'Google sign-in was unsuccessful.';
-          }
-        }
-      });
-
-      api.renderButton(host, {
-        theme: 'filled_black',
-        size: 'large',
-        width: Math.min(
-          360,
-          host.clientWidth || 340
-        ),
-        text: 'continue_with'
-      });
-    })
-    .catch(error => {
-      host.innerHTML = `
-        <p class="gate-note">
-          ${esc(
-            error.message ||
-            'Google sign-in is unavailable. Please continue with email.'
-          )}
-        </p>
-      `;
-    });
+/* Google OAuth, when enabled for this project, is handled by Supabase Auth.
+   Never send a browser Google credential to the retired Render verifier. */
+function googleButton(mount){
+  const host=mount||root()?.querySelector('#googleMount');if(!host)return;
+  host.innerHTML='';
+  if(g.KB_RUNTIME_CONFIG?.supabaseGoogleEnabled!==true)return;
+  const button=document.createElement('button');button.type='button';button.className='secondary-btn';button.textContent='Continue with Google';
+  const error=document.createElement('div');error.className='premium-form-error';
+  button.onclick=async()=>{
+    button.disabled=true;error.textContent='';
+    try{const referralCode=new URLSearchParams(location.search).get('ref') || '';await g.KingdomCloudSync.signInWithGoogle({referralCode})}
+    catch(reason){error.textContent=reason.message||'Google sign-in could not start.';button.disabled=false}
+  };
+  host.append(button,error);
 }
 async function apiPost(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
 function loadRecaptcha(){
@@ -195,20 +95,74 @@ async function recaptchaToken(action){
   }catch{throw Error('Account verification could not be completed. Please try again.')}
 }
 function recaptchaNotice(){return config?.recaptchaEnabled?'<p class="recaptcha-notice">This site is protected by reCAPTCHA and the Google <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Terms of Service</a> apply.</p>':''}
-async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
+async function api(path,opts={}){
+  const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});
+  const contentType=String(r.headers?.get?.('content-type')||'').toLowerCase();
+  const d=contentType.includes('json')?await r.json().catch(()=>({})):{};
+  if(!r.ok){const error=new Error(d.error||'Account service request failed (HTTP '+r.status+')');error.status=r.status;throw error}
+  if(!contentType.includes('json'))throw Error('The account service returned an unexpected response. Please retry.');
+  return d;
+}
+async function bridgeSupabaseSession(session){
+  const token=String(session?.access_token||'');if(!token)throw Error('The Supabase sign-in session is missing. Sign in again.');
+  if(authBridgeFlight?.token===token)return authBridgeFlight.promise;
+  const referralCode=new URLSearchParams(location.search).get('ref') || '';
+  const promise=api('/api/auth/supabase/session',{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify({referralCode})}).then(data=>{
+    if(!data?.user)throw Error('The account service did not return a member profile.');
+    g.KingdomCloudSync?.rememberAccount?.(data.user,session.user);return data;
+  });
+  authBridgeFlight={token,promise};
+  try{return await promise}finally{if(authBridgeFlight?.promise===promise)authBridgeFlight=null}
+}
+async function ensureSupabaseAuthListener(){
+  if(authListenerPromise)return authListenerPromise;
+  authListenerPromise=(async()=>{
+    const client=await g.KingdomCloudSync?.client?.();if(!client)return false;
+    const result=client.auth.onAuthStateChange((event,session)=>{
+      if(suppressAuthEvents)return;
+      if(event==='SIGNED_OUT'){
+        setTimeout(async()=>{
+          if(suppressAuthEvents)return;
+          try{await api('/api/auth/logout',{method:'POST'})}catch(error){loadError='Server sign-out could not be confirmed: '+error.message}
+          if(user){setUser(null);try{await g.KingdomPremium?.onAuth?.(null)}catch(error){console.error('Could not update the app after Supabase sign-out',error)}}
+        },0);
+        return;
+      }
+      if(!session||!['SIGNED_IN','TOKEN_REFRESHED','USER_UPDATED','PASSWORD_RECOVERY'].includes(event))return;
+      setTimeout(async()=>{
+        try{
+          const data=await bridgeSupabaseSession(session);if(authFlowActive||suppressAuthEvents)return;
+          const previous=user,next=data.user,authId=String(session.user?.id||'');
+          if(!previous||String(previous.authId||'')!==authId)await afterAuth(next);
+          else setUser(next);
+          if(event==='PASSWORD_RECOVERY')openPasswordRecovery();
+        }catch(error){loadError=error.message||'Could not refresh the account session'}
+      },0);
+    });
+    authSubscription=result?.data?.subscription||null;return true;
+  })().catch(error=>{authListenerPromise=null;loadError=error.message||'Supabase Auth listener could not start';return false});
+  return authListenerPromise;
+}
 async function load(){
-  if(apiState==='static')return undefined;
-  const startedAtRevision=userRevision;
+  const startedAtRevision=userRevision;let gotConfig=false;
   try{
-    const [c,m]=await Promise.all([api('/api/premium/config'),api('/api/auth/me')]);
-    config=c;apiState='online';
-    /* A slow session probe can finish after Google sign-in or sign-out. Its stale
-       /me result must never replace the account changed by the newer action. */
-    if(startedAtRevision===userRevision)setUser(m.user||null);
+    const c=await api('/api/premium/config');
+    if(!Array.isArray(c.plans))throw Error('The account service configuration is incomplete.');
+    config=c;apiState='online';gotConfig=true;loadError='';
+    await ensureSupabaseAuthListener();
+    const auth=await g.KingdomCloudSync?.authState?.();
+    let nextUser=null;
+    if(auth?.session?.user){const bridged=await bridgeSupabaseSession(auth.session);nextUser=bridged.user}
+    else{const response=await api('/api/auth/me');nextUser=response.user||null}
+    /* A slow session probe can finish after sign-in or sign-out. Never overwrite
+       the newer account change with an older /me or Supabase response. */
+    if(startedAtRevision===userRevision)setUser(nextUser);
     if(user){const q=new URLSearchParams(location.search);if(q.has('reference')||q.has('trxref'))void verifyPendingPayment()}
     return user;
-  }catch{
+  }catch(error){
+    loadError=error.message||'Account service is temporarily unavailable';
     if(startedAtRevision!==userRevision)return user;
+    if(gotConfig){apiState='online';return undefined}
     if(g.KingdomHub&&typeof g.KingdomHub.probe==='function'){
       try{const host=await g.KingdomHub.probe();apiState=g.KingdomHub.isLive(host)?'online':host}
       catch{apiState='unavailable'}
@@ -230,7 +184,7 @@ function showAccountServiceNotice(mode){
     ?'This copy of KINGDOM BIBLE cannot reach its account API. Sign-in is required; continue on the live service to create an account or sign in.'
     :'The account service could not be reached. Retry here or continue on the live KINGDOM BIBLE service.';
   const action=mode==='register'?'Create account on the live service':mode==='login'?'Sign in on the live service':'Open the live account service';
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT SERVICE</div><h2>Account verification required</h2><p>${esc(copy)}</p></div><button class="close-btn" data-premium-close aria-label="Close">×</button></div><div class="notice">Local reading data is not uploaded or transferred between sites. If you continue on the live service, data saved on this site stays here.</div><div class="modal-actions"><button class="secondary-btn" id="accountRetry">Retry connection</button><a class="primary-btn" href="${esc(url)}">${esc(action)}</a></div>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT SERVICE</div><h2>Account verification required</h2><p>${esc(copy)}</p></div><button class="close-btn" data-premium-close aria-label="Close">×</button></div><div class="notice">Your workspace is saved on this device first and syncs to your signed-in account when cloud access is available.</div><div class="modal-actions"><button class="secondary-btn" id="accountRetry">Retry connection</button><a class="primary-btn" href="${esc(url)}">${esc(action)}</a></div>`);
   const retry=root()?.querySelector('#accountRetry');if(retry)retry.onclick=()=>{apiState='unknown';mode?openAuth(mode):open()}
 }
 /* After Paystack redirects back from payment, the URL contains ?reference=xxx.
@@ -282,18 +236,21 @@ async function afterAuth(u){
 /* Sign out from anywhere in the shell. Clears the session server-side, drops the
    cached user, and re-runs the same onAuth(null) path the app already handles. */
 async function signOut(){
+  suppressAuthEvents=true;
   try{await api('/api/auth/logout',{method:'POST'})}catch{
+    suppressAuthEvents=false;
     const copy='Sign-out could not be confirmed. Check your connection and try again; this device is still signed in.';
     const modal=root()?.querySelector('.modal');
     if(modal){let message=modal.querySelector('[data-signout-error]');if(!message){message=document.createElement('div');message.className='premium-form-error';message.dataset.signoutError='';modal.append(message)}message.textContent=copy}
     else if(typeof g.toast==='function')g.toast(copy,'error');
     return false;
   }
+  try{await g.KingdomCloudSync?.signOut?.()}catch(error){console.warn('Supabase local sign-out failed after the server session was revoked.',error)}
   setUser(null);
   try{localStorage.removeItem('kb.offlineAccount.v1')}catch{}
   try{await g.KingdomPremium?.onAuth?.(null)}catch(error){console.error('Could not update the app after sign-out',error)}
   try{localStorage.removeItem('kb.lastEmail')}catch{}
-  return true;
+  suppressAuthEvents=false;return true;
 }
 function shell(body,cls='premium-modal'){root().innerHTML=`<div class="modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${body}</div></div>`;root().querySelector('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))close()};root().querySelectorAll('[data-premium-close]').forEach(b=>b.onclick=close)}
 function planCards(){
@@ -318,10 +275,46 @@ function open(){load().then(async()=>{if(apiState!=='online'){showAccountService
 function openAuth(mode){const intent=mode==='login'?'login':'register';load().then(()=>{if(apiState!=='online'){showAccountServiceNotice(intent);return}user?account():auth(intent)})}
 function landing(){shell(`<div class="modal-head"><div><div class="eyebrow">KINGDOM BIBLE PRO</div><h2>Grow deeper. Serve better.</h2><p>Start with a 30-day free trial. We show a warning when seven days remain.</p></div><button class="close-btn" data-premium-close>×</button></div><div class="premium-notice"><strong>Fair and clear:</strong> subscriptions are charged through Paystack. AI access uses fair-use monthly allowances so you are never exposed to an unexpected bill. Read our <a href="/privacy" target="_blank">Privacy Policy</a> and <a href="/refund" target="_blank">Refund Policy</a>.</div>${paymentNotice()}<div class="premium-plans">${planCards()}</div><div class="premium-footer"><button class="secondary-btn" id="premiumLogin">Sign in</button><button class="primary-btn" id="premiumRegister">Start free trial</button><a href="${esc(supportText())}" target="_blank" rel="noopener">Questions? WhatsApp support</a></div>`);
   root().querySelector('#premiumLogin').onclick=()=>auth('login');root().querySelector('#premiumRegister').onclick=()=>auth('register');bindAdminPlanNotice();bindBuy();}
+function showEmailConfirmation(email){
+  shell(`<div class="modal-head"><div><div class="eyebrow">CHECK YOUR EMAIL</div><h2>Confirm your address</h2><p>We sent a confirmation link to <strong>${esc(email)}</strong>. Open it on this device to finish signing in.</p></div><button class="close-btn" data-premium-close>×</button></div><div class="premium-notice">After confirmation, existing members keep the account, trial, and subscription linked to this email. New members start a 30-day trial. Your local reading data stays on this device until you sign in.</div><div class="modal-actions"><button class="secondary-btn" id="confirmationBack">Back to sign in</button><button class="primary-btn" id="confirmationDone">I confirmed my email</button></div>`);
+  root().querySelector('#confirmationBack').onclick=()=>auth('login');
+  root().querySelector('#confirmationDone').onclick=async()=>{try{const result=await g.KingdomCloudSync.authState();if(result?.session){const data=await bridgeSupabaseSession(result.session);setUser(data.user);await afterAuth(user)}else auth('login')}catch(error){const n=root()?.querySelector('.premium-notice');if(n)n.textContent=error.message||'Confirm your email, then sign in.'}};
+}
+async function finishSupabaseAuthentication(session){
+  if(!session?.access_token)throw Error('Check your email for a confirmation link, then sign in to continue.');
+  const result=await bridgeSupabaseSession(session);setUser(result.user);await afterAuth(user);return result.user;
+}
+async function submitAuth(mode,{email,password,name,referralCode}){
+  authFlowActive=true;
+  try{
+    const cloud=g.KingdomCloudSync;if(!cloud?.configured?.())throw Error('Supabase Auth is not configured in this app build.');
+    if(mode==='register'){
+      const result=await cloud.signUp({email,password,name,referralCode});
+      if(!result?.session){showEmailConfirmation(email);return null}
+      return await finishSupabaseAuthentication(result.session);
+    }
+    try{
+      const result=await cloud.signIn({email,password});
+      return await finishSupabaseAuthentication(result?.session);
+    }catch(supabaseError){
+      if(config?.adminLoginEnabled){
+        try{
+          const recaptcha=await recaptchaToken('login');
+          const admin=await api('/api/auth/login',{method:'POST',body:JSON.stringify({email,password,recaptchaToken:recaptcha})});
+          setUser(admin.user);await afterAuth(user);return user;
+        }catch(legacyError){
+          if(legacyError.status===410)throw Error('Members use Supabase Auth. To link an existing account, choose Create account with the same email and confirm it; your Render membership is preserved. The administrator uses its configured password.');
+          if(legacyError.status===503)throw legacyError;
+        }
+      }
+      throw supabaseError;
+    }
+  }finally{authFlowActive=false}
+}
 function auth(mode){
   const remembered=mode==='login'?(localStorage.getItem('kb.lastEmail')||''):'';
   const pendingRef=new URLSearchParams(location.search).get('ref')||'';
-  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row" style="justify-content:space-between"><span style="color:var(--muted);font-size:11px">Signed in on this device for 30 days.</span><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div>${recaptchaNotice()}<div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row" style="justify-content:space-between"><span style="color:var(--muted);font-size:11px">Your secure session refreshes while you stay signed in.</span><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}${g.KB_RUNTIME_CONFIG?.supabaseGoogleEnabled===true?'<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div>':''}${mode==='login'&&config?.adminLoginEnabled?recaptchaNotice():''}<div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
   bindPasswordToggle();
   const back=root().querySelector('#authBack'),fgt=root().querySelector('#forgotLink');
   if(back)back.onclick=landing;
@@ -329,21 +322,21 @@ function auth(mode){
   googleButton();
   root().querySelector('#premiumAuth').onsubmit=async e=>{
     e.preventDefault();
-    const err=root().querySelector('#authError');err.textContent='';
-    const email=root().querySelector('#authEmail').value.trim();
-    /* Only the email is remembered, never the password. Saving a password to
-       localStorage would expose every account on a shared ministry laptop. */
+    const form=root().querySelector('#premiumAuth'),err=root().querySelector('#authError');err.textContent='';
+    const email=root().querySelector('#authEmail').value.trim(),password=root().querySelector('#authPassword').value,submit=form.querySelector('.primary-btn');
+    /* Remember only the email; passwords stay in the Supabase Auth request and
+       are never copied to localStorage or the Render account store. */
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
+    if(submit)submit.disabled=true;
     try{
-      const token=await recaptchaToken(mode==='login'?'login':'register');
-      const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef,recaptchaToken:token})});
-      setUser(d.user);await afterAuth(user);
-    }catch(x){err.textContent=x.message}
+      await submitAuth(mode,{email,password,name:root().querySelector('#authName')?.value||'',referralCode:root().querySelector('#authReferral')?.value||pendingRef});
+    }catch(error){const current=root()?.querySelector('#authError');if(current)current.textContent=error.message||'Sign-in was unsuccessful.'}
+    finally{if(submit&&submit.isConnected)submit.disabled=false}
   };
 }
 /* Show/hide applies to every password field in the account UI, including the reset form. */
 function bindPasswordToggle(){
-  const btn=root().querySelector('#pwToggle'),input=root().querySelector('#authPassword')||root().querySelector('#codePassword');
+  const btn=root().querySelector('#pwToggle'),input=root().querySelector('#authPassword')||root().querySelector('#recoveryPassword');
   if(!btn||!input)return;
   btn.onclick=()=>{
     const show=input.type==='password';
@@ -353,43 +346,32 @@ function bindPasswordToggle(){
     btn.setAttribute('aria-label',show?'Hide password':'Show password');
   };
 }
-/* ---------- forgot password ----------
-   A configured transactional-email provider sends the one-time code automatically;
-   without one, the same UI explains the administrator-assisted WhatsApp fallback. */
+/* ---------- Supabase email recovery ---------- */
 function forgot(){
-  const emailEnabled=!!config?.passwordResetEmailEnabled;
-  const instruction=emailEnabled
-    ?'<strong>Next:</strong> check your inbox and spam folder for a one-time code. It expires in 30 minutes. <a href="'+esc(supportText('Password reset help for my KINGDOM BIBLE account'))+'" target="_blank" rel="noopener">Contact support</a> if it does not arrive.'
-    :'<strong>How it works:</strong> an administrator sends your 6-digit code. Request one below, then message us on <a href="'+esc(supportText('Password reset for my KINGDOM BIBLE account'))+'" target="_blank" rel="noopener">WhatsApp</a> to receive it.';
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Reset your password</h2><p>Enter your account email and we will arrange a one-time reset code.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="forgotForm"><div class="field"><label>Email</label><input id="forgotEmail" type="email" autocomplete="email" value="${esc(localStorage.getItem('kb.lastEmail')||'')}" required></div><div class="premium-form-error" id="forgotError"></div>${recaptchaNotice()}<div class="premium-notice" style="margin-top:14px">${instruction}</div><div class="modal-actions"><button class="secondary-btn" type="button" id="forgotBack">Back</button><button class="primary-btn">Request code</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Reset your password</h2><p>Enter your email and Supabase Auth will send a secure recovery link if the account exists.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="forgotForm"><div class="field"><label>Email</label><input id="forgotEmail" type="email" autocomplete="email" value="${esc(localStorage.getItem('kb.lastEmail')||'')}" required></div><div class="premium-form-error" id="forgotError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="forgotBack">Back</button><button class="primary-btn">Send recovery link</button></div></form>`);
   root().querySelector('#forgotBack').onclick=()=>auth('login');
   root().querySelector('#forgotForm').onsubmit=async e=>{
-    e.preventDefault();
-    const err=root().querySelector('#forgotError');err.textContent='';
-    const email=root().querySelector('#forgotEmail').value.trim();
-    try{
-      const token=await recaptchaToken('password_forgot');
-      const d=await api('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email,recaptchaToken:token})});
-      try{localStorage.setItem('kb.lastEmail',email)}catch{}
-      codeStep(email,d.message);
-    }catch(x){err.textContent=x.message}
+    e.preventDefault();const error=root().querySelector('#forgotError'),email=root().querySelector('#forgotEmail').value.trim(),button=root().querySelector('#forgotForm .primary-btn');error.textContent='';if(button)button.disabled=true;
+    try{await g.KingdomCloudSync.requestPasswordReset(email);try{localStorage.setItem('kb.lastEmail',email)}catch{};resetLinkSent(email)}
+    catch(reason){error.textContent=reason.message||'Could not send a recovery link. Please try again.';if(button)button.disabled=false}
   };
 }
-function codeStep(email,message){
-  const contact=`<div class="premium-notice" style="margin-top:14px"><a href="${esc(supportText('Password reset help for my KINGDOM BIBLE account'))}" target="_blank" rel="noopener">Need help? WhatsApp support</a></div>`;
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Enter your reset code</h2><p>${esc(message||'Enter the 6-digit code from the administrator.')}</p></div><button class="close-btn" data-premium-close>×</button></div><form id="codeForm"><div class="field"><label>Email</label><input id="codeEmail" type="email" value="${esc(email)}" required></div><div class="field" style="margin-top:10px"><label>6-digit code</label><input id="codeValue" inputmode="numeric" maxlength="6" placeholder="000000" required></div><div class="field" style="margin-top:10px"><label>New password</label><div class="password-field"><input id="codePassword" type="password" minlength="8" autocomplete="new-password" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div><div class="field" style="margin-top:10px"><label>Confirm new password</label><input id="codeConfirm" type="password" minlength="8" autocomplete="new-password" required></div><div class="premium-form-error" id="codeError"></div>${recaptchaNotice()}<div class="modal-actions"><button class="secondary-btn" type="button" id="codeBack">Back</button><button class="primary-btn">Update password</button></div></form>${contact}`);
-  bindPasswordToggle();
-  root().querySelector('#codeBack').onclick=forgot;
-  root().querySelector('#codeForm').onsubmit=async e=>{
-    e.preventDefault();
-    const err=root().querySelector('#codeError');err.textContent='';
-    const pw=root().querySelector('#codePassword').value;
-    if(pw!==root().querySelector('#codeConfirm').value){err.textContent='The two passwords do not match';return}
+function resetLinkSent(email){
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Check your email</h2><p>If an account exists for <strong>${esc(email)}</strong>, a secure password-reset link has been sent. Check your inbox and spam folder.</p></div><button class="close-btn" data-premium-close>×</button></div><div class="premium-notice">Open the link on this device. It returns you to KINGDOM BIBLE to choose a new password. The link expires for your protection.</div><div class="modal-actions"><button class="secondary-btn" id="recoveryBack">Back to sign in</button><button class="primary-btn" id="recoveryResend">Send another link</button></div>`);
+  root().querySelector('#recoveryBack').onclick=()=>auth('login');root().querySelector('#recoveryResend').onclick=()=>forgot();
+}
+function openPasswordRecovery(){
+  shell(`<div class="modal-head"><div><div class="eyebrow">SECURE PASSWORD RESET</div><h2>Choose a new password</h2><p>Use at least eight characters. This change applies to your KINGDOM BIBLE account.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="recoveryForm"><div class="field"><label>New password</label><div class="password-field"><input id="recoveryPassword" type="password" minlength="8" autocomplete="new-password" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div><div class="field" style="margin-top:10px"><label>Confirm new password</label><input id="recoveryConfirm" type="password" minlength="8" autocomplete="new-password" required></div><div class="premium-form-error" id="recoveryError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="recoveryInvalid">Request a new link</button><button class="primary-btn">Update password</button></div></form>`);
+  bindPasswordToggle();root().querySelector('#recoveryInvalid').onclick=()=>forgot();
+  root().querySelector('#recoveryForm').onsubmit=async e=>{
+    e.preventDefault();const error=root().querySelector('#recoveryError'),password=root().querySelector('#recoveryPassword').value,confirm=root().querySelector('#recoveryConfirm').value,button=root().querySelector('#recoveryForm .primary-btn');error.textContent='';
+    if(password!==confirm){error.textContent='The two passwords do not match.';return}
+    if(button)button.disabled=true;
     try{
-      const token=await recaptchaToken('password_reset');
-      const d=await api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email:root().querySelector('#codeEmail').value.trim(),code:root().querySelector('#codeValue').value,newPassword:pw,recaptchaToken:token})});
-      close();g.KingdomPremium?.onPasswordReset?.(d.message);
-    }catch(x){err.textContent=x.message}
+      await g.KingdomCloudSync.updatePassword(password);
+      const auth=await g.KingdomCloudSync.authState();if(auth?.session){const result=await bridgeSupabaseSession(auth.session);setUser(result.user)}
+      close();g.KingdomPremium?.onPasswordReset?.('Password updated successfully.');
+    }catch(reason){error.textContent=reason.message||'Password reset failed. Request a new recovery link.';if(button)button.disabled=false}
   };
 }
 function account(){const e=user||{};const warning=e.status==='trial'&&e.daysRemaining<=7?`<div class="premium-warning"><strong>${e.daysRemaining} day${e.daysRemaining===1?'':'s'} left</strong> in your free trial. Choose a plan before access expires.</div>`:'';
@@ -473,5 +455,5 @@ function bindBuy(){
   });
 }
 function withdraw(){shell(`<div class="modal-head"><div><div class="eyebrow">REFERRAL WALLET</div><h2>Request a withdrawal</h2><p>Minimum ₦1,000. An administrator reviews requests and pays within three working days.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="withdrawForm"><div class="field"><label>Amount (₦)</label><input id="withdrawAmount" type="number" min="1000" step="1" required></div><div class="field" style="margin-top:10px"><label>Account name</label><input id="withdrawName" required></div><div class="field" style="margin-top:10px"><label>Bank code</label><input id="withdrawBank" placeholder="e.g. 058" required></div><div class="field" style="margin-top:10px"><label>Account number</label><input id="withdrawAccount" inputmode="numeric" minlength="10" maxlength="10" required></div><div class="premium-form-error" id="withdrawError"></div><div class="modal-actions"><button class="secondary-btn" type="button" data-premium-close>Cancel</button><button class="primary-btn">Submit request</button></div></form>`);root().querySelector('#withdrawForm').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/wallet/withdraw',{method:'POST',body:JSON.stringify({amount:root().querySelector('#withdrawAmount').value,accountName:root().querySelector('#withdrawName').value,bankCode:root().querySelector('#withdrawBank').value,accountNumber:root().querySelector('#withdrawAccount').value})});setUser(d.user);account()}catch(x){root().querySelector('#withdrawError').textContent=x.message}}}
-g.KingdomPremium={open,openAuth,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});return setUser(d.user)},async wallet(){return api('/api/wallet')},async setPassword(email,code,newPassword){const captcha=await recaptchaToken('password_reset');return api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword,recaptchaToken:captcha})})}};
+g.KingdomPremium={open,openAuth,openPasswordRecovery,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});return setUser(d.user)},async wallet(){return api('/api/wallet')},async updatePassword(password){return g.KingdomCloudSync.updatePassword(password)}};
 })(typeof window!=='undefined'?window:globalThis);

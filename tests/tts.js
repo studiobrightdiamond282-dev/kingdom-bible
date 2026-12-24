@@ -13,13 +13,13 @@ function start(port,env){
   /* Same for the TTS disk cache — a leftover cache hit would silently skip the
      allowance accounting the assertions below verify. */
   try{fs.rmSync(path.join(os.tmpdir(),'tts-cache'),{recursive:true,force:true})}catch{}
-  const child=spawn(process.execPath,['server.js'],{cwd:path.join(__dirname,'..'),env:{...process.env,PORT:String(port),ADMIN_PASSWORD:'test-admin-password',PREMIUM_STORE_PATH:store,PAYSTACK_SECRET_KEY:'',AI_API_KEY:'',...env},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['server.js'],{cwd:path.join(__dirname,'..'),env:{...process.env,NODE_ENV:'test',PORT:String(port),ADMIN_PASSWORD:'test-admin-password',PREMIUM_STORE_PATH:store,PAYSTACK_SECRET_KEY:'',AI_API_KEY:'',...env},stdio:['ignore','pipe','pipe']});
   return{child,base:'http://127.0.0.1:'+port,store};
 }
 async function ready(base){for(let i=0;i<40;i++){try{const x=await fetch(base+'/health');if(x.ok)return}catch{}await wait(50)}throw Error('tts test server did not start')}
 async function request(base,p,o={}){const r=await fetch(base+p,{...o,headers:{'content-type':'application/json',...(o.headers||{})}});const raw=r.headers.getSetCookie?r.headers.getSetCookie():[r.headers.get('set-cookie')];const cookie=raw[0]||'';const buf=Buffer.from(await r.arrayBuffer());let body={};try{body=JSON.parse(buf.toString('utf8'))}catch{}return{r,body,buf,session:(String(cookie).match(/kb_session=[^;]+/)||[''])[0]}}
-(async()=>{try{
-  const live=start(4197,{TTS_API_KEY:'TEST_KEY'});await ready(live.base);
+(async()=>{let live,off;try{
+  live=start(4197,{TTS_API_KEY:'TEST_KEY'});await ready(live.base);
   /* Anonymous callers must never reach the synthesiser — no key, no audio. */
   const anon=await request(live.base,'/api/speak',{method:'POST',body:JSON.stringify({text:'In the beginning.'})});
   assert.equal(anon.r.status,401,'/api/speak must require a signed-in account');
@@ -43,7 +43,7 @@ async function request(base,p,o={}){const r=await fetch(base+p,{...o,headers:{'c
   const chapter=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:longText})});
   assert.equal(chapter.r.status,200,'a chapter-sized request must be chunked and served');
   /* With no key configured the feature must refuse cleanly, not crash. */
-  const off=start(4198,{TTS_API_KEY:''});await ready(off.base);
+  off=start(4198,{TTS_API_KEY:''});await ready(off.base);
   const reg2=await request(off.base,'/api/auth/register',{method:'POST',body:JSON.stringify({email:'u@example.com',password:'password-u',name:'U'})});
   const refused=await request(off.base,'/api/speak',{method:'POST',headers:{cookie:reg2.session},body:JSON.stringify({text:'Hello.'})});
   assert.equal(refused.r.status,503,'an unconfigured key must produce a clean 503');
@@ -54,6 +54,8 @@ async function request(base,p,o={}){const r=await fetch(base+p,{...o,headers:{'c
   assert(srv.includes("responseModalities:['AUDIO']"),'Gemini TTS must request the AUDIO response modality');
   assert(app.includes('/api/speak'),'the reader must call the hub proxy, never Gemini directly');
   assert(!app.includes('GEMINI')&&!app.includes('TTS_API_KEY'),'no Gemini credential or key name may appear in browser code');
-  live.child.kill();off.child.kill();
-  console.log('tts contract: OK');process.exit(0);
-}catch(e){console.error('tts contract FAILED:',e);process.exit(1)}})();
+  console.log('tts contract: OK');
+}catch(e){console.error('tts contract FAILED:',e);process.exitCode=1}finally{
+  for(const server of [live,off])if(server?.child&&server.child.exitCode===null){await new Promise(resolve=>{const timer=setTimeout(()=>server.child.kill('SIGKILL'),2000);server.child.once('exit',()=>{clearTimeout(timer);resolve()});server.child.kill('SIGTERM')})}
+  for(const server of [live,off])if(server?.store)try{fs.rmSync(server.store,{force:true})}catch{}
+}})();

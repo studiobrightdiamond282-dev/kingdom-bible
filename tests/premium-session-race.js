@@ -19,46 +19,53 @@ const sandbox={
 sandbox.window=sandbox;
 vm.createContext(sandbox);
 vm.runInContext(source,sandbox,{filename:'public/premium.js'});
-function jsonResponse(value){return{ok:true,json:async()=>value}}
+function jsonResponse(value){return{ok:true,headers:{get:()=> 'application/json'},json:async()=>value}}
 function resolveRequest(index,value){
   const request=pending[index];
   assert(request,'expected fetch call '+index);
   request.resolve(jsonResponse(value));
 }
+const configResponse={ok:true,plans:[],googleClientId:'public-client-id'};
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+async function configThenMe(configIndex,meIndex,userValue){
+  resolveRequest(configIndex,configResponse);
+  await flush();
+  assert.equal(pending[meIndex].url,'/api/auth/me','signed-out compatibility lookup follows config when Supabase Auth is not present in this fixture');
+  resolveRequest(meIndex,{ok:true,user:userValue});
+}
 async function run(){
   const oldPageProbe=sandbox.KingdomPremium.load();
   const currentSessionProbe=sandbox.KingdomPremium.load();
-  assert.equal(pending.length,4,'two loads each request config and /me');
-  resolveRequest(2,{ok:true,googleClientId:'public-client-id'});
+  assert.equal(pending.length,2,'each concurrent load requests public account config');
+  resolveRequest(0,configResponse);resolveRequest(1,configResponse);
+  await flush();
+  assert.equal(pending.length,4,'both config responses start /me compatibility lookups');
   resolveRequest(3,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
   await currentSessionProbe;
   assert.equal(sandbox.KingdomPremium.user.email,'reader@example.invalid','the newest session is loaded');
-  resolveRequest(0,{ok:true,googleClientId:'public-client-id'});
-  resolveRequest(1,{ok:true,user:null});
+  resolveRequest(2,{ok:true,user:null});
   await oldPageProbe;
   assert.equal(sandbox.KingdomPremium.user.email,'reader@example.invalid','a delayed signed-out response cannot erase the authenticated account');
 
   const staleSignedInProbe=sandbox.KingdomPremium.load();
-  assert.equal(pending.length,6,'a later session probe is also in flight');
+  assert.equal(pending.length,5,'a later config/session probe is also in flight');
   const logout=sandbox.KingdomPremium.signOut();
-  assert.equal(pending[6].url,'/api/auth/logout','sign-out revokes the server session');
-  resolveRequest(6,{ok:true});
+  assert.equal(pending[5].url,'/api/auth/logout','sign-out revokes the server session');
+  resolveRequest(5,{ok:true});
   await logout;
   assert.equal(sandbox.KingdomPremium.user,null,'sign-out clears the cached user immediately after revocation');
-  resolveRequest(4,{ok:true,googleClientId:'public-client-id'});
-  resolveRequest(5,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
+  await configThenMe(4,6,{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30});
   await staleSignedInProbe;
   assert.equal(sandbox.KingdomPremium.user,null,'a delayed signed-in response cannot undo an explicit sign-out');
 
   const restoredSession=sandbox.KingdomPremium.load();
-  resolveRequest(7,{ok:true,googleClientId:'public-client-id'});
-  resolveRequest(8,{ok:true,user:{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30}});
+  await configThenMe(7,8,{email:'reader@example.invalid',name:'Reader',status:'trial',daysRemaining:30});
   await restoredSession;
   const failedLogout=sandbox.KingdomPremium.signOut();
   assert.equal(pending[9].url,'/api/auth/logout','a second sign-out still asks the server to revoke the session');
   pending[9].reject(new Error('offline'));
   assert.equal(await failedLogout,false,'a failed server revocation is not reported as a successful sign-out');
   assert.equal(sandbox.KingdomPremium.user.email,'reader@example.invalid','the cached account remains signed in until logout is confirmed');
-  console.log('✓ Stale /api/auth/me responses cannot undo sign-in or sign-out; failed revocation leaves the account signed in');
+  console.log('✓ Stale account probes cannot undo sign-in or sign-out; failed server revocation leaves the account signed in');
 }
 run().catch(error=>{console.error(error.stack||error);process.exitCode=1});

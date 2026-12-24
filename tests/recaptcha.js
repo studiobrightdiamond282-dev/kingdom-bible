@@ -116,7 +116,7 @@ async function verifyClientLoaderWaitsForV3(){
     assert(verified.every(call=>call.secret==='server-only-test-secret'),'only the server sends the secret to siteverify');
 
     const source=fs.readFileSync(path.join(root,'server.js'),'utf8'),vercel=JSON.parse(fs.readFileSync(path.join(root,'vercel.json'),'utf8'));
-    const serverCsp=source.match(/Content-Security-Policy',"([^"]+)"/)[1];
+    const serverCsp=source.match(/Content-Security-Policy',`([^`]+)`/)[1];
     const vercelCsp=vercel.headers.flatMap(block=>block.headers||[]).find(header=>header.key==='Content-Security-Policy').value;
     for(const csp of [serverCsp,vercelCsp]){
       assert(csp.includes('https://www.google.com/recaptcha/'),'CSP permits the reCAPTCHA script/frame origin');
@@ -124,10 +124,11 @@ async function verifyClientLoaderWaitsForV3(){
       assert(csp.includes('https://recaptcha.google.com/recaptcha/'),'CSP permits the verification frame');
     }
     const client=fs.readFileSync(path.join(root,'public/premium.js'),'utf8');
-    for(const action of ['register','login','google_signin','password_forgot','password_reset'])assert(client.includes("recaptchaToken('"+action+"')")||client.includes("recaptchaToken(mode==='login'?'login':'register')"),'client obtains an action-bound token for '+action);
+    assert(client.includes("recaptchaToken('login')")&&client.includes("api('/api/auth/login'"),'only the configured administrator fallback requests a login CAPTCHA; member auth is handled by Supabase');
     assert(client.includes('https://www.google.com/recaptcha/api.js?render='),'the client loads reCAPTCHA v3 lazily with the public site key');
     assert(!client.includes('RECAPTCHA_SECRET_KEY'),'browser code cannot read or embed the reCAPTCHA secret');
-    console.log('✓ reCAPTCHA is verified server-side for signup, login, Google sign-in, and password recovery; secrets stay private and CSP permits the client runtime');
+    assert(!client.includes("recaptchaToken('register')")&&!client.includes("recaptchaToken('google_signin')"),'member signup and Google OAuth no longer depend on the legacy Render CAPTCHA flow');
+    console.log('✓ legacy account routes enforce reCAPTCHA server-side; the app uses CAPTCHA only for configured administrator fallback, with secrets private and CSP constrained');
   }catch(error){console.error(error.stack||error);process.exitCode=1}
   finally{
     if(app)await app.stop();
