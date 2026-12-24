@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "KINGDOM BIBLE Local API",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "description": "Ministry hub for hosted or local Bible presentation: LAN discovery, service-code pairing, server-side Scripture resolution and live streaming. Session codes stay in memory and protected actions require a valid code."
   },
   "paths": {
@@ -169,6 +169,33 @@
           "401": { "description": "Please sign in" },
           "413": { "description": "Payload too large" }
         }
+      }
+    },
+    "/api/admin/email-updates": {
+      "get": {
+        "summary": "List scheduled product and feature update emails",
+        "description": "Administrator session required. The response includes a non-secret delivery-enabled flag and campaign status counts, never reader email addresses.",
+        "responses": { "200": { "description": "Product update queue" }, "401": { "description": "Administrator sign-in required" }, "403": { "description": "Administrator access required" } }
+      },
+      "post": {
+        "summary": "Schedule a branded product or feature update for opted-in readers",
+        "description": "Administrator session required. Each opted-in reader receives the update at 9:00 AM in their saved time zone on the first local 9:00 AM after scheduledAt. Leave scheduledAt out to schedule immediately.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["subject", "message"], "properties": { "subject": { "type": "string", "minLength": 4, "maxLength": 120 }, "message": { "type": "string", "maxLength": 6000 }, "scheduledAt": { "type": "string", "format": "date-time" } } } } } },
+        "responses": { "202": { "description": "Update queued" }, "400": { "description": "Invalid update content or schedule time" }, "401": { "description": "Administrator sign-in required" }, "403": { "description": "Administrator access required" } }
+      }
+    },
+    "/api/email/unsubscribe": {
+      "get": {
+        "summary": "Show the one-click email unsubscribe confirmation page",
+        "description": "A GET never changes preferences, so email link scanners cannot unsubscribe the recipient. The page presents an explicit POST button.",
+        "parameters": [{ "name": "token", "in": "query", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Unsubscribe confirmation page" } }
+      },
+      "post": {
+        "summary": "Unsubscribe from the email category associated with a high-entropy token",
+        "description": "Supports RFC 8058 List-Unsubscribe-Post and the confirmation form. Only the matching category is disabled.",
+        "parameters": [{ "name": "token", "in": "query", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Unsubscribe processed or token not found" }, "503": { "description": "Preference service temporarily unavailable" } }
       }
     },
     "/api/wallet": {

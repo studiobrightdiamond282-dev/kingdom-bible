@@ -91,7 +91,16 @@ async function run(){
     assert.match(childOutput,/unmarked account data|unmarked Render disk/i,'restarting after local conflict writes continues to refuse automatic source selection');
     assert.equal(JSON.stringify(restState),preserved,'a later Render restart still cannot overwrite the established Supabase snapshot');
     await stopService();
-    console.log('✓ Supabase server-role bootstrap, linked-entitlement mirroring, queued writes, key isolation, and conflict fail-safe');
+
+    const queuedUpdate={id:'email_keep01',subject:'A new feature',message:'A short announcement.',scheduledAt:'2026-04-05T08:00:00.000Z',status:'scheduled',createdAt:new Date().toISOString()};
+    restState={store_id:'production',store:{users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],emailAnnouncements:[],analytics:{daily:{}}},updated_at:new Date().toISOString()};
+    const announcementsOnlyPath=path.join(temp,'render-store-announcements-only.json');
+    fs.writeFileSync(announcementsOnlyPath,JSON.stringify({users:[],transactions:[],withdrawals:[],audit:[],notifications:[],passwordResets:[],sessions:[],emailAnnouncements:[queuedUpdate],analytics:{daily:{}}}));
+    const announcementService=await startService({storePath:announcementsOnlyPath});
+    await(await fetch(announcementService.base+'/api/premium/config')).json();
+    assert.equal(restState.store.emailAnnouncements[0]?.id,queuedUpdate.id,'a pending product campaign counts as data during an otherwise-empty Supabase bootstrap');
+    await stopService();
+    console.log('✓ Supabase server-role bootstrap, linked-entitlement mirroring, queued campaign writes, key isolation, and conflict fail-safe');
   }finally{
     await stopService();
     if(restServer)await new Promise(resolve=>restServer.close(resolve));

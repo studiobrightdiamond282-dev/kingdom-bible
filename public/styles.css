@@ -475,6 +475,16 @@ button[disabled]{opacity:.5;cursor:not-allowed}
 .install-card[hidden],.setting-row[hidden]{display:none}
 .admin-form-field{display:flex;flex-direction:column;gap:6px;margin:0}
 .admin-form-field input,.admin-form-field select{min-height:44px}
+.admin-form-field textarea{width:100%;min-height:150px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:11px;color:var(--ink);font:inherit;font-size:13px;line-height:1.6;resize:vertical}
+.admin-form-field textarea:focus{border-color:var(--gold);outline:0}
+.admin-email-form{display:grid;gap:13px;margin-top:18px}
+.admin-email-form>small{margin-top:-6px}
+.admin-email-update-list{display:grid;gap:9px}
+.admin-email-update{padding:14px 15px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.admin-email-update-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.admin-email-update-head h4{margin:0;font-size:13px;overflow-wrap:anywhere}
+.admin-email-update-head p{margin:4px 0 0;color:var(--muted);font-size:10px}
+.admin-email-update-meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:11px;color:var(--muted);font-size:10px}
 .admin-check-field{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);font-size:12px;line-height:1.5;cursor:pointer}
 .admin-check-field input{flex:none;width:18px;height:18px;margin:1px 0 0;accent-color:var(--gold)}
 .admin-notice,.admin-danger-notice{padding:12px 13px;border:1px solid color-mix(in srgb,var(--gold),var(--line) 65%);border-radius:10px;background:color-mix(in srgb,var(--gold),transparent 91%);color:var(--muted);font-size:11px;line-height:1.65}

@@ -12,6 +12,8 @@ for(const tr of translations){const d=JSON.parse(fs.readFileSync(path.join(pub,`
 const kjv=JSON.parse(fs.readFileSync(path.join(pub,'data/bible_kjv.json')));assert.equal(kjv.books.flat(2).length,31102);assert(kjv.books[0][0][0].startsWith('In the beginning'));
 const x=JSON.parse(fs.readFileSync(path.join(pub,'data/xrefs/22.json')));assert(x['Isaiah 53:5']?.some(r=>r.startsWith('1 Peter')));
 const html=fs.readFileSync(path.join(pub,'index.html'),'utf8'),app=fs.readFileSync(path.join(pub,'app.js'),'utf8');assert(html.includes('KINGDOM BIBLE'));assert(app.includes('renderBible'));assert(app.includes('renderMinistry'));
+const confirmationEmail=fs.readFileSync(path.join(root,'supabase/templates/confirm-signup.html'),'utf8'),recoveryEmail=fs.readFileSync(path.join(root,'supabase/templates/recovery.html'),'utf8');for(const [name,template]of [['confirmation',confirmationEmail],['recovery',recoveryEmail]]){assert.match(template,/KINGDOM BIBLE/);assert(template.includes('/assets/logo.png'));assert(template.includes('{{ .ConfirmationURL }}'),`Supabase ${name} template must preserve the secure link`)}
+const emailPreferenceScript=fs.readFileSync(path.join(pub,'email-preferences.js'),'utf8'),emailPreferenceSw=fs.readFileSync(path.join(pub,'sw.js'),'utf8');assert(html.includes('/email-preferences.js')&&emailPreferenceSw.includes("'/email-preferences.js'"),'email preferences must be loaded and cached offline');assert(emailPreferenceScript.includes('celebrationUnsubscribeToken')&&emailPreferenceScript.includes('productUpdatesUnsubscribeToken'),'campaign opt-ins create one-click unsubscribe tokens');assert(emailPreferenceScript.includes('Birthday is optional; only month and day are saved'),'birthday UI must not collect a birth year');assert(!/birthYear|birth_year/i.test(emailPreferenceScript),'no birth-year field or persisted birth-year property may be introduced');assert(emailPreferenceScript.includes('if (celebration.checked || product.checked) prefs.timeZone = selectedZone'),'product-only opt-in must persist the recipient time zone too');
 /* Audit every UTF-8 site asset (skip binary images/fonts) and the source xref notes
    so replacement glyphs cannot slip back into a page or its build input. */
 const walkFiles=dir=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>{
@@ -98,6 +100,8 @@ assert(/deleteUser&&req\.method==='DELETE'/.test(serverPremiumSrc),'account dele
 assert(serverPremiumSrc.includes('dropSessionsFor'),'reset and delete must end the account live sessions, or the change silently does nothing for a signed-in person');
 assert(serverPremiumSrc.includes('administrator account cannot be deleted'),'the administrator account must be protected from deletion');
 const adminJsSrc=fs.readFileSync(path.join(pub,'admin.js'),'utf8');
+assert(adminJsSrc.includes("id:'email-updates'")&&adminJsSrc.includes('adminEmailUpdateForm')&&adminJsSrc.includes('/api/admin/email-updates'),'admins need a gated UI for writing and scheduling product/feature updates');
+assert(adminJsSrc.includes('9:00 AM in their saved time zone'),'the scheduling UI must explain recipient-local 9:00 AM delivery');
 assert(/data-action="reset-account"/.test(adminJsSrc)&&/data-action="delete-account"/.test(adminJsSrc),'the portal must render reset and delete controls on each account');
 assert(/Type the member’s email to confirm/.test(adminJsSrc)&&/confirmEmail/.test(adminJsSrc),'deletion must require the operator to type the email, so a stray click cannot remove a paying member');
 const premJsSrc=fs.readFileSync(path.join(pub,'premium.js'),'utf8');
@@ -159,7 +163,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.4.0','package.json version');
+assert.equal(pkg.version,'1.4.1','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
