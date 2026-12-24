@@ -143,24 +143,45 @@ function loadRecaptcha(){
   const key=String(config?.recaptchaSiteKey||'');
   if(!config?.recaptchaEnabled||!key)return Promise.resolve(null);
   if(recaptchaSiteKey!==key){recaptchaSiteKey=key;recaptchaReady=null}
-  const waitUntilReady=api=>new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error('reCAPTCHA took too long to load. Please try again.')),12000);
-    try{api.ready(()=>{clearTimeout(timer);resolve(api)})}catch(error){clearTimeout(timer);reject(error)}
+  /* Google's loader can fire the script `load` event before the v3 methods have
+     finished attaching. Wait for grecaptcha.ready first, then check execute from
+     inside its callback; checking both immediately on script.onload rejected a
+     valid, slightly slower initialization. */
+  const waitUntilReady=()=>new Promise((resolve,reject)=>{
+    let settled=false,pollTimer=null;
+    const finish=(fn,value)=>{
+      if(settled)return;
+      settled=true;clearTimeout(deadline);if(pollTimer)clearTimeout(pollTimer);fn(value);
+    };
+    const deadline=setTimeout(()=>finish(reject,Error('reCAPTCHA did not become ready. Check the connection and registered domain, then try again.')),12000);
+    const poll=()=>{
+      if(settled)return;
+      const api=g.grecaptcha;
+      if(typeof api?.ready!=='function'){pollTimer=setTimeout(poll,50);return}
+      try{
+        api.ready(()=>{
+          const readyApi=g.grecaptcha;
+          if(typeof readyApi?.execute!=='function')
+            finish(reject,Error('reCAPTCHA v3 did not initialize. Confirm that this is a v3 key and the current domain is registered.'));
+          else finish(resolve,readyApi);
+        });
+      }catch{pollTimer=setTimeout(poll,50)}
+    };
+    poll();
   });
-  if(g.grecaptcha?.execute&&!recaptchaReady)recaptchaReady=waitUntilReady(g.grecaptcha);
   if(!recaptchaReady){
-    recaptchaReady=new Promise((resolve,reject)=>{
+    const pending=new Promise((resolve,reject)=>{
+      const begin=()=>waitUntilReady().then(resolve,reject);
+      if(typeof g.grecaptcha?.ready==='function'){begin();return}
       const script=document.createElement('script');
       script.src='https://www.google.com/recaptcha/api.js?render='+encodeURIComponent(key);
       script.async=true;script.defer=true;
-      script.onload=()=>{
-        if(!g.grecaptcha?.execute||!g.grecaptcha?.ready){recaptchaReady=null;reject(Error('reCAPTCHA could not initialize. Please try again.'));return}
-        waitUntilReady(g.grecaptcha).then(resolve,reject);
-      };
-      script.onerror=()=>{recaptchaReady=null;reject(Error('reCAPTCHA could not load. Check your connection and try again.'))};
+      script.onload=begin;
+      script.onerror=()=>reject(Error('reCAPTCHA could not load. Check your connection and try again.'));
       document.head.append(script);
     });
-    recaptchaReady.catch(()=>{recaptchaReady=null});
+    recaptchaReady=pending;
+    pending.catch(()=>{if(recaptchaReady===pending)recaptchaReady=null});
   }
   return recaptchaReady;
 }

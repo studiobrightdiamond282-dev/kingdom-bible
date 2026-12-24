@@ -9,6 +9,7 @@ const fs=require('node:fs');
 const http=require('node:http');
 const os=require('node:os');
 const path=require('node:path');
+const vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const json=(res,status,data)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data))};
@@ -24,8 +25,31 @@ async function startServer(extraEnv={}){
   await ready();
   return{child,base,store,logs:()=>logs,async request(url,body){const response=await fetch(base+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return{response,body:await response.json().catch(()=>({}))}},async get(url){const response=await fetch(base+url);return{response,body:await response.json()}},async stop(){child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));try{fs.unlinkSync(store)}catch{}}};
 }
+async function verifyClientLoaderWaitsForV3(){
+  const source=fs.readFileSync(path.join(root,'public/premium.js'),'utf8'),start=source.indexOf('function loadRecaptcha(){'),end=source.indexOf('\nfunction recaptchaNotice()',start);
+  assert(start>=0&&end>start,'the browser CAPTCHA loader is defined');
+  let script=null,execution=null;
+  const context={
+    config:{recaptchaEnabled:true,recaptchaSiteKey:'public-v3-key'},recaptchaReady:null,recaptchaSiteKey:'',g:{},
+    document:{createElement:()=>script={},head:{append(node){assert.equal(node,script)}}},setTimeout,clearTimeout,
+  };
+  vm.createContext(context);
+  vm.runInContext(`${source.slice(start,end)}\nglobalThis.testLoad=loadRecaptcha;globalThis.testToken=recaptchaToken;`,context,{filename:'premium-recaptcha-loader.js'});
+  const pending=context.testLoad();
+  assert(script,'the v3 runtime is loaded on demand');
+  assert.match(script.src,/recaptcha\/api\.js\?render=public-v3-key/);
+  /* Simulate Google dispatching script.onload before execute has been attached.
+     execute only appears during the asynchronous grecaptcha.ready callback. */
+  const api={ready(callback){setTimeout(()=>{this.execute=(siteKey,options)=>{execution={siteKey,options};return Promise.resolve('mock-recaptcha-token-12345')};callback()},10)}};
+  context.g.grecaptcha=api;script.onload();
+  assert.equal(await pending,api,'the loader waits for Google readiness rather than rejecting a valid delayed v3 API');
+  assert.equal(await context.testToken('login'),'mock-recaptcha-token-12345');
+  assert.equal(JSON.stringify(execution),JSON.stringify({siteKey:'public-v3-key',options:{action:'login'}}));
+  console.log('✓ client loader tolerates reCAPTCHA v3 methods attaching after script.onload');
+}
 
 (async()=>{
+  await verifyClientLoaderWaitsForV3();
   const verified=[],used=new Set();
   const tokens=new Map();
   for(const action of ['register','login','google_signin','password_forgot','password_reset'])tokens.set('token-'+action,{success:true,action,score:.9,hostname:'kingdom-bible-wine.vercel.app'});
