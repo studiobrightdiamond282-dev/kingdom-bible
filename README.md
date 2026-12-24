@@ -4,6 +4,23 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.0
+
+- **Supabase Auth owns member identity.** Email/password signup, sign-in, email confirmation, Google OAuth (only when configured), and recovery-link password changes use Supabase Auth. Render verifies Supabase access tokens and issues a short-lived HttpOnly account cookie. The administrator remains on the configured Render password flow; member passwords are not copied into the legacy scrypt store.
+- **Render remains authoritative for entitlements and billing.** Trials, subscriptions, Paystack, referral wallets, payouts, AI/voice allowances, and admin actions continue to be decided by the Render service. Existing accounts link to a Supabase identity only after a verified email matches; legacy password hashes are cleared when linked. New users receive a Render-managed trial after email verification.
+- **Private account-scoped workspace sync.** Profile/preferences, Bible reader position, bookmarks, highlights, notes, prayers, reading progress, quiz/study history, and presentation history save locally first and sync per Supabase user. Row-level security ties browser reads/writes to `auth.uid()`; offline changes queue locally and retry. Clearing a workspace clears the synced account workspace, while other accounts on a shared device remain isolated.
+- **Private server-store persistence option.** When `SUPABASE_SERVICE_ROLE_KEY` is configured on Render, the service bootstraps/mirrors its complete premium-store snapshot into the RLS-protected `kingdom_bible_server_state` table and mirrors linked entitlements into `account_entitlements`. This secret is server-only and is never emitted by the static build. Conflicting or unmarked account stores stop the cutover rather than silently selecting or overwriting either source.
+- **Auth redirect and release alignment.** Supabase must allow the Vercel reader and Render hub origins (plus localhost for development). Package, app, server, OpenAPI and service-worker release metadata are aligned at 1.4.0.
+
+### Supabase deployment checklist
+
+1. Confirm the `kingdom_bible_auth_workspace_v1` migration is recorded for the `kingdom-bible-prod` project, then verify the workspace tables, RLS policies, grants, and Auth trigger. For a fresh project only, apply the idempotent `supabase/schema.sql` before enabling the service key.
+2. In Supabase Auth, set the Site URL to `https://kingdom-bible-wine.vercel.app` and allow `https://kingdom-bible-wine.vercel.app/**`, `https://kingdom-bible.onrender.com/**`, and `http://localhost:4173/**` (add `http://127.0.0.1:4173/**` only for local development). Keep email confirmation enabled; configure the project’s email sender before relying on signup/recovery messages.
+3. Set Render server variables `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. The last value must be a Supabase service-role/secret key and must never be set in Vercel or included in a static build. Set `SUPABASE_GOOGLE_ENABLED=true` only after Google is configured as a Supabase Auth provider and its callback is set to `https://nbfmiribzxaxopqaijkg.supabase.co/auth/v1/callback`.
+4. For Vercel static builds, optional `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_GOOGLE_ENABLED` overrides are public configuration only. The build emits `runtime-config.js`; it must never contain `SUPABASE_SERVICE_ROLE_KEY`.
+5. Keep the existing Render premium store on its persistent disk during first bootstrap. If a `kingdom_bible_server_state` row already exists alongside an unmarked Render store, stop and reconcile/backup both sources before enabling the service key.
+6. Legacy members do not have Render scrypt password hashes copied into Supabase Auth. They should create and confirm a Supabase email/password identity with the same email address; the first verified session links the existing Render account and its trial, subscription, referral wallet, and usage records. Ambiguous duplicate emails or an identity already linked elsewhere require manual support reconciliation.
+
 ## New in v1.3.3
 
 - **reCAPTCHA v3 initialization is race-safe.** The client waits for Google's ready callback before checking for `execute`, preventing a fast `script.onload` event from rejecting a valid but still-initializing API.

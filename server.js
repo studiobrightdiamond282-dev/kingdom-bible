@@ -9,8 +9,10 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 /* Dependency-free .env loader for local ministry servers. Deployment platforms
    should set the same values in their secret manager instead. */
 (function loadDotEnv(file){try{if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].replace(/^['"]|['"]$/g,'')}}catch{}})(path.join(__dirname,'.env'));
+const {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_GOOGLE_ENABLED}=require('./config/supabase.js');
+const SUPABASE_ORIGIN=(()=>{try{return new URL(SUPABASE_URL).origin}catch{return ''}})();
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.3.3';
+const APP='KINGDOM BIBLE',VERSION='1.4.0';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -45,7 +47,7 @@ function headers(res,type='application/json; charset=utf-8',frameable=false){
      reCAPTCHA v3 also needs Google's script, frame, image and request endpoints.
      Only those exact Google service origins are permitted; other resource types
      remain locked to the same-origin policy. */
-  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data: https://lh3.googleusercontent.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.gstatic.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; connect-src 'self' https://accounts.google.com https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/ https://www.gstatic.com/recaptcha/; frame-src https://accounts.google.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; worker-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"+(frameable?'; frame-ancestors *':''));
+  res.setHeader('Content-Security-Policy',`default-src 'self'; img-src 'self' data: https://lh3.googleusercontent.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.gstatic.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; connect-src 'self' ${SUPABASE_ORIGIN} https://accounts.google.com https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/ https://www.gstatic.com/recaptcha/; frame-src https://accounts.google.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; worker-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'`+(frameable?'; frame-ancestors *':''));
 }
 function json(res,status,data){res.statusCode=status;headers(res);res.end(JSON.stringify(data))}
 
@@ -333,6 +335,9 @@ const PREMIUM_CONFIG={
      here + .env + hub-probe fallback. */
   liveHubUrl:String(process.env.LIVE_HUB_URL||'https://kingdom-bible.onrender.com').trim().replace(/\/+$/,''),
 };
+const SUPABASE_SERVICE_ROLE_KEY=String(process.env.SUPABASE_SERVICE_ROLE_KEY||'').trim();
+const SUPABASE_SERVER_STATE_URL=SUPABASE_URL+'/rest/v1/kingdom_bible_server_state';
+const SUPABASE_ENTITLEMENTS_URL=SUPABASE_URL+'/rest/v1/account_entitlements';
 const AUTH_SESSION_TTL_MS=30*86400000;
 const premiumSessions=new Map();
 const sessionTokenHash=token=>crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -346,27 +351,110 @@ function loadPremiumStore(){
     return store;
   }catch{return blankPremiumStore()}
 }
-let premiumStore=loadPremiumStore();
-for(const saved of premiumStore.sessions){
-  if(!saved||! /^[a-f0-9]{64}$/i.test(String(saved.tokenHash||''))||!['user','admin'].includes(saved.role)||!Number.isFinite(Number(saved.expiresAt))||Number(saved.expiresAt)<=Date.now())continue;
-  if(saved.role==='user'&&!saved.userId||saved.role==='admin'&&!saved.email)continue;
-  premiumSessions.set(String(saved.tokenHash),{
-    userId:saved.userId||null,role:saved.role,email:saved.email||'',createdAt:Number(saved.createdAt)||Date.now(),
-    expiresAt:Number(saved.expiresAt),persistent:!!saved.persistent
+function normalizePremiumStore(value){
+  const store=Object.assign(blankPremiumStore(),value&&typeof value==='object'&&!Array.isArray(value)?value:{});
+  for(const key of ['users','transactions','withdrawals','audit','notifications','passwordResets','sessions'])if(!Array.isArray(store[key]))store[key]=[];
+  if(!store.analytics||typeof store.analytics!=='object'||Array.isArray(store.analytics))store.analytics={daily:{}};
+  if(!store.analytics.daily||typeof store.analytics.daily!=='object'||Array.isArray(store.analytics.daily))store.analytics.daily={};
+  if(!store._supabaseStore||typeof store._supabaseStore!=='object'||Array.isArray(store._supabaseStore))store._supabaseStore=null;
+  return store;
+}
+let premiumStore=normalizePremiumStore(loadPremiumStore());
+let supabaseStoreReady=false,supabaseStoreError='',supabaseStoreWrite=Promise.resolve();
+function restorePremiumSessionsFromStore(){
+  premiumSessions.clear();
+  for(const saved of premiumStore.sessions){
+    if(!saved||! /^[a-f0-9]{64}$/i.test(String(saved.tokenHash||''))||!['user','admin'].includes(saved.role)||!Number.isFinite(Number(saved.expiresAt))||Number(saved.expiresAt)<=Date.now())continue;
+    if(saved.role==='user'&&!saved.userId||saved.role==='admin'&&!saved.email)continue;
+    premiumSessions.set(String(saved.tokenHash),{
+      userId:saved.userId||null,role:saved.role,email:saved.email||'',createdAt:Number(saved.createdAt)||Date.now(),
+      expiresAt:Number(saved.expiresAt),persistent:!!saved.persistent,authProvider:saved.authProvider||'',supabaseUserId:saved.supabaseUserId||''
+    });
+  }
+}
+restorePremiumSessionsFromStore();
+function hasPremiumStoreData(store){return['users','transactions','withdrawals','audit','notifications','passwordResets','sessions'].some(key=>Array.isArray(store?.[key])&&store[key].length>0)||Object.keys(store?.analytics?.daily||{}).length>0}
+function stampPremiumStore(store,source='render'){
+  const previous=store._supabaseStore&&typeof store._supabaseStore==='object'?store._supabaseStore:{};
+  store._supabaseStore={version:'premium-store-v1',source:previous.source||source,importedAt:previous.importedAt||new Date().toISOString(),savedAt:new Date().toISOString()};
+  return store;
+}
+function writeLocalPremiumStore(){fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))}
+function serviceHeaders(prefer=''){return{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:'Bearer '+SUPABASE_SERVICE_ROLE_KEY,'Content-Type':'application/json',...(prefer?{Prefer:prefer}:{})}}
+function entitlementRows(store){
+  return(store.users||[]).filter(user=>user&&user.supabaseUserId).map(user=>{
+    const entitlement=entitlementOf(user),subscription=user.subscription&&typeof user.subscription==='object'?user.subscription:{};
+    const iso=value=>Number(value)>0?new Date(Number(value)).toISOString():null;
+    return{user_id:user.supabaseUserId,legacy_account_id:String(user.id||''),plan:String(entitlement.plan||'trial'),status:String(entitlement.status||'trial'),trial_started_at:iso(user.trialStartedAt),trial_ends_at:iso(user.trialEndsAt),subscription,referral_wallet:{balance:Number(user.wallet?.balance)||0,ledger:Array.isArray(user.wallet?.ledger)?user.wallet.ledger.slice(0,300):[],referralCode:String(user.referralCode||''),referredBy:String(user.referredBy||'')},ai_usage:user.ai&&typeof user.ai==='object'?user.ai:{},voice_usage:user.tts&&typeof user.tts==='object'?user.tts:{},migrated_at:user.supabaseLinkedAt||user.createdAt||new Date().toISOString()};
   });
 }
+async function persistSupabaseSnapshot(snapshot){
+  const payload={store_id:'production',store:snapshot};
+  const response=await fetch(SUPABASE_SERVER_STATE_URL+'?on_conflict=store_id',{method:'POST',headers:serviceHeaders('resolution=merge-duplicates,return=minimal'),body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw Error('Supabase premium-store write failed (HTTP '+response.status+')');
+  const rows=entitlementRows(snapshot);
+  if(rows.length){
+    const result=await fetch(SUPABASE_ENTITLEMENTS_URL+'?on_conflict=user_id',{method:'POST',headers:serviceHeaders('resolution=merge-duplicates,return=minimal'),body:JSON.stringify(rows),signal:AbortSignal.timeout(20000)});
+    if(!result.ok)throw Error('Supabase entitlement mirror write failed (HTTP '+result.status+')');
+  }
+  supabaseStoreError='';
+}
+async function initializeSupabasePremiumStore(){
+  if(!SUPABASE_SERVICE_ROLE_KEY){if(process.env.NODE_ENV!=='test')console.warn('[account migration] SUPABASE_SERVICE_ROLE_KEY is not set; premium accounts and entitlements are still using the Render file store.');return}
+  try{
+    const response=await fetch(SUPABASE_SERVER_STATE_URL+'?select=store&store_id=eq.production',{headers:serviceHeaders(),signal:AbortSignal.timeout(15000)});
+    if(!response.ok)throw Error('Supabase server-state table is unavailable (HTTP '+response.status+'). Apply supabase/schema.sql first.');
+    const rows=await response.json(),local=normalizePremiumStore(premiumStore),remoteRow=Array.isArray(rows)?rows[0]:null;
+    if(!remoteRow){
+      premiumStore=stampPremiumStore(local,'render-bootstrap');supabaseStoreReady=true;restorePremiumSessionsFromStore();
+      await persistSupabaseSnapshot(JSON.parse(JSON.stringify(premiumStore)));writeLocalPremiumStore();
+      console.log('[account migration] Render premium store copied to Supabase (first bootstrap).');return;
+    }
+    const remote=normalizePremiumStore(remoteRow.store),remoteMarked=remote._supabaseStore?.version==='premium-store-v1';
+    if(remoteMarked){
+      if(hasPremiumStoreData(local)&&local._supabaseStore?.version!=='premium-store-v1')throw Error('Supabase has a marked premium store while the Render disk contains unmarked account data. No cutover was performed; back up and reconcile both stores before retrying.');
+      const localAt=Date.parse(local._supabaseStore?.savedAt||'')||0,remoteAt=Date.parse(remote._supabaseStore?.savedAt||'')||0;
+      premiumStore=hasPremiumStoreData(local)&&localAt>remoteAt?stampPremiumStore(local,'render-recovery'):remote;
+      supabaseStoreReady=true;restorePremiumSessionsFromStore();writeLocalPremiumStore();
+      if(premiumStore!==remote)await persistSupabaseSnapshot(JSON.parse(JSON.stringify(premiumStore)));
+      console.log('[account migration] Supabase is the canonical premium-store snapshot.');return;
+    }
+    if(!hasPremiumStoreData(remote)||!hasPremiumStoreData(local)){
+      premiumStore=hasPremiumStoreData(local)?stampPremiumStore(local,'render-bootstrap'):stampPremiumStore(remote,'supabase-bootstrap');
+      supabaseStoreReady=true;restorePremiumSessionsFromStore();
+      await persistSupabaseSnapshot(JSON.parse(JSON.stringify(premiumStore)));writeLocalPremiumStore();
+      console.log('[account migration] Initialized Supabase premium-store snapshot.');return;
+    }
+    throw Error('Both Render and Supabase contain unmarked account data. No cutover was performed; back up and reconcile both stores on a secure system before retrying.');
+  }catch(error){
+    supabaseStoreReady=false;supabaseStoreError=error.message||'Supabase premium store unavailable';
+    console.error('[account migration] Supabase store not enabled; using the local Render store:',supabaseStoreError);
+  }
+}
+const supabaseStoreInitialization=initializeSupabasePremiumStore();
 function savePremiumStore(){
   const now=Date.now();
   for(const [tokenHash,session]of premiumSessions)if(!session.expiresAt||session.expiresAt<=now)premiumSessions.delete(tokenHash);
   premiumStore.sessions=[...premiumSessions.entries()].map(([tokenHash,session])=>({
     tokenHash,userId:session.userId||null,role:session.role,email:session.email||'',createdAt:session.createdAt,
-    expiresAt:session.expiresAt,persistent:!!session.persistent
+    expiresAt:session.expiresAt,persistent:!!session.persistent,authProvider:session.authProvider||'',supabaseUserId:session.supabaseUserId||''
   }));
-  fs.mkdirSync(path.dirname(PREMIUM_CONFIG.storePath),{recursive:true});fs.writeFileSync(PREMIUM_CONFIG.storePath,JSON.stringify(premiumStore,null,2))
+  if(SUPABASE_SERVICE_ROLE_KEY&&supabaseStoreReady)stampPremiumStore(premiumStore,'render');
+  writeLocalPremiumStore();
+  if(supabaseStoreReady){
+    const snapshot=JSON.parse(JSON.stringify(premiumStore));
+    supabaseStoreWrite=supabaseStoreWrite.catch(()=>{}).then(()=>persistSupabaseSnapshot(snapshot)).catch(error=>{
+      supabaseStoreError=error.message||'Supabase premium-store write failed';
+      console.error('[account migration] Supabase store write failed; the Render disk copy was updated:',supabaseStoreError);
+    });
+  }
 }
 function createAuthSession(req,res,record){
+  const previous=parseCookies(req).kb_session;
+  if(previous)premiumSessions.delete(sessionTokenHash(previous));
   const token=crypto.randomBytes(32).toString('hex'),now=Date.now();
-  const session={...record,persistent:true,createdAt:now,expiresAt:now+AUTH_SESSION_TTL_MS};
+  const ttl=record.authProvider==='supabase'?12*60*60*1000:AUTH_SESSION_TTL_MS;
+  const session={...record,persistent:true,createdAt:now,expiresAt:now+ttl};
   premiumSessions.set(sessionTokenHash(token),session);
   setSession(req,res,token,session.expiresAt);
   return session;
@@ -377,14 +465,13 @@ function passwordHash(password){const salt=crypto.randomBytes(16).toString('hex'
 function passwordOk(password,stored){try{const [salt,hash]=String(stored).split(':');const got=crypto.scryptSync(String(password),salt,32);return crypto.timingSafeEqual(got,Buffer.from(hash,'hex'))}catch{return false}}
 function parseCookies(req){return Object.fromEntries(String(req.headers.cookie||'').split(';').map(x=>x.trim().split('=').map(decodeURIComponent)).filter(x=>x.length===2))}
 function setSession(req,res,session,expiresAt=Date.now()+AUTH_SESSION_TTL_MS){
-  /* Every sign-in persists across refreshes and browser restarts for the same
-     30-day lifetime as the server-side session. The cookie is HttpOnly and the
-     account store contains only a hash of its bearer token, so logout can revoke
-     it and a service restart can restore it without saving a reusable token. */
+  /* The cookie is HttpOnly and the account store contains only a hash of its
+     bearer token. Legacy/admin sessions keep their 30-day lifetime; Supabase-backed
+     browser sessions are short-lived and renewed from the Supabase Auth session. */
   const proto=String(req.headers?.['x-forwarded-proto']||'').split(',')[0].trim().toLowerCase();
   const secure=proto==='https'||!!req.socket.encrypted;
   const expiry=Number(expiresAt)||Date.now()+AUTH_SESSION_TTL_MS;
-  const maxAge=Math.floor(AUTH_SESSION_TTL_MS/1000);
+  const maxAge=Math.max(0,Math.floor((expiry-Date.now())/1000));
   res.setHeader('Set-Cookie',`kb_session=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/; Expires=${new Date(expiry).toUTCString()}; Max-Age=${maxAge}${secure?'; Secure':''}`);
 }
 function clearSession(res){res.setHeader('Set-Cookie','kb_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')}
@@ -437,7 +524,7 @@ function publicUser(u){
   return{id:u.id,email:u.email,name:u.name,avatar:u.avatar||'',role:u.role||'user',referralCode:u.referralCode,trialEndsAt:u.trialEndsAt,
     plan:entitlement.plan,status:entitlement.status,daysRemaining:entitlement.daysRemaining,
     adminGranted:!!subscription?.adminGranted,paidSubscription:!!paidSubscription,entitlementExpiresAt:subscription?.status==='active'&&!permanentGrant?subscription.expiresAt:null,
-    walletBalance:u.wallet?.balance||0,authProvider:u.authProvider||'password',createdAt:u.createdAt};
+    walletBalance:u.wallet?.balance||0,authProvider:u.authProvider||'password',authId:u.supabaseUserId||null,legacyId:u.id,createdAt:u.createdAt};
 }
 function entitlementOf(u){
   if(!u)return{plan:'none',status:'signed_out',daysRemaining:0};
@@ -456,7 +543,13 @@ function findUser(id){return premiumStore.users.find(u=>u.id===id)}
    silently leaves the old session signed in — which looks exactly like nothing
    happened. Returns how many tokens were killed so the caller can report it. */
 function dropSessionsFor(userId){let n=0;for(const [token,s]of premiumSessions)if(s.userId===userId){premiumSessions.delete(token);n++}return n}
-function sessionRecord(req){const a=auth(req);if(!a)return null;if(a.role==='admin')return{...a,user:null};const user=findUser(a.userId);return user?{...a,user}:null}
+function sessionRecord(req){
+  const a=auth(req);if(!a)return null;
+  if(a.role==='admin')return{...a,user:null};
+  const user=findUser(a.userId);if(!user)return null;
+  if(process.env.NODE_ENV!=='test'&&(!user.supabaseUserId||a.authProvider!=='supabase'||a.supabaseUserId!==user.supabaseUserId))return null;
+  return{...a,user};
+}
 function requireAuth(req,res){const s=sessionRecord(req);if(!s){json(res,401,{ok:false,error:'Please sign in'});return null}return s}
 function requireAdmin(req,res){const g=adminGate(req);if(!g.ok){denyAdmin(res,g);return null}const s=sessionRecord(req);if(!s||s.role!=='admin'){json(res,403,{ok:false,error:'Administrator access required'});return null}return s}
 /* ---------- admin gate ------------
@@ -621,7 +714,49 @@ function issueCode(u){
   return{reset:r,code};
 }
 function startUser(email,name,password,referredBy){const now=Date.now(),u={id:uid('usr'),email,name:name||email.split('@')[0],passwordHash:passwordHash(password),passwordSet:!!password,role:'user',referralCode:referralCode(),referredBy:referredBy||'',referralRewarded:false,trialStartedAt:now,trialEndsAt:now+30*86400000,subscription:null,wallet:{balance:0,ledger:[]},ai:{month:'',used:0},createdAt:new Date(now).toISOString()};premiumStore.users.push(u);return u}
-function planBy(id){return PREMIUM_PLANS[String(id||'').toLowerCase()]||null}
+async function verifySupabaseAccessToken(accessToken){
+  if(!SUPABASE_URL||!SUPABASE_PUBLISHABLE_KEY)throw Error('Supabase Auth is not configured on the account service');
+  if(typeof accessToken!=='string'||accessToken.length<20||accessToken.length>8192)return null;
+  let response;
+  try{response=await fetch(new URL('/auth/v1/user',SUPABASE_URL),{headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+accessToken},signal:AbortSignal.timeout(12000)})}
+  catch{throw Error('Supabase Auth could not be reached')}
+  const data=await response.json().catch(()=>({}));
+  if(response.status===401||response.status===403)return null;
+  if(!response.ok)throw Error('Supabase Auth could not verify this session');
+  const id=String(data.id||''),email=String(data.email||'').trim().toLowerCase();
+  if(!id||!email)return null;
+  const emailVerified=!!(data.email_confirmed_at||data.confirmed_at||data.email_verified===true);
+  return{id,email,emailVerified,name:String(data.user_metadata?.display_name||data.user_metadata?.full_name||data.user_metadata?.name||email.split('@')[0]).trim().slice(0,80),metadata:data.user_metadata||{}};
+}
+function linkSupabaseAccount(identity,requestedReferralCode=''){
+  const email=identity.email;
+  if(email===PREMIUM_CONFIG.adminEmail)throw Object.assign(Error('Administrator accounts sign in with the configured administrator password.'),{statusCode:403});
+  let user=premiumStore.users.find(x=>x.supabaseUserId===identity.id),created=false,linked=false;
+  if(!user){
+    const matches=premiumStore.users.filter(x=>String(x.email||'').toLowerCase()===email);
+    if(matches.length>1)throw Object.assign(Error('More than one legacy account uses this email. Contact support before linking.'),{statusCode:409});
+    if(matches.length===1){
+      user=matches[0];
+      if(user.supabaseUserId&&user.supabaseUserId!==identity.id)throw Object.assign(Error('This legacy account is already linked to another verified login.'),{statusCode:409});
+      dropSessionsFor(user.id);
+      user.supabaseUserId=identity.id;user.authProvider='supabase';user.supabaseLinkedAt=new Date().toISOString();user.passwordHash='';user.passwordSet=false;
+      delete user.googleSub;
+      savePremiumStore();audit('auth.supabase.link',user.id,{authId:identity.id,email});linked=true;
+    }else{
+      const requested=String(identity.metadata?.referral_code||identity.metadata?.referralCode||requestedReferralCode||'').trim().toUpperCase();
+      const inviter=premiumStore.users.find(x=>x.referralCode===requested&&String(x.email||'').toLowerCase()!==email);
+      user=startUser(email,identity.name,'',inviter?.referralCode||'');
+      user.passwordHash='';user.passwordSet=false;user.authProvider='supabase';user.supabaseUserId=identity.id;user.supabaseLinkedAt=new Date().toISOString();
+      if(inviter){addWallet(inviter,100,'signup','Verified referral signup reward',{fromUser:user.id});notifyAdmin('referral.signup',inviter.email+' earned a referral signup reward',{referrer:inviter.id,newUser:user.id})}
+      savePremiumStore();audit('auth.supabase.register',user.id,{authId:identity.id,referred:!!inviter});created=true;
+    }
+  }
+  if(user.supabaseUserId!==identity.id)throw Object.assign(Error('This account is not linked to the current Supabase identity.'),{statusCode:409});
+  user.email=email;user.authProvider='supabase';
+  if(!user.name||user.name===user.email.split('@')[0])user.name=identity.name;
+  return{role:'user',email,user,authId:identity.id,created,linked};
+}
+function planBy(id){ return PREMIUM_PLANS[String(id||'').toLowerCase()]||null}
 const GRANT_DURATION_LIMITS={days:36500,months:1200,years:100};
 function addGrantDuration(startedAt,amount,unit){
   const date=new Date(startedAt);
@@ -827,7 +962,7 @@ async function requireRecaptcha(token,action,res){
   }
   return true;
 }
-function premiumPublic(){const payment=paystackCredentials(),captchaOn=recaptchaEnabled();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,aiReady:!!PREMIUM_CONFIG.aiApiKey,passwordResetEmailEnabled:passwordResetEmailEnabled(),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,recaptchaEnabled:captchaOn,recaptchaSiteKey:captchaOn?PREMIUM_CONFIG.recaptchaSiteKey:'',appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
+function premiumPublic(){const payment=paystackCredentials(),captchaOn=recaptchaEnabled();return{plans:Object.values(PREMIUM_PLANS).map(({aiMonthly,...p})=>p),trialDays:30,trialWarningDays:7,referral:{signupNaira:100,firstPaymentPercent:10,pointValueNaira:1,minWithdrawal:1000,payoutSlaWorkingDays:3},paystackPublicKey:payment.ready?PREMIUM_CONFIG.paystackPublicKey:'',paystackReady:payment.ready,paystackMode:payment.mode,aiReady:!!PREMIUM_CONFIG.aiApiKey,passwordResetEmailEnabled:passwordResetEmailEnabled(),adminLoginEnabled:!!(PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword),googleClientId:PREMIUM_CONFIG.googleClientId,googleSignInEnabled:PREMIUM_CONFIG.googleSignInOn&&!!PREMIUM_CONFIG.googleClientId,recaptchaEnabled:captchaOn,recaptchaSiteKey:captchaOn?PREMIUM_CONFIG.recaptchaSiteKey:'',appVersion:VERSION,liveHubUrl:PREMIUM_CONFIG.liveHubUrl,whatsapp:SUPPORT_PHONE,whatsappDisplay:SUPPORT_PHONE_DISPLAY,whatsappLink:supportLink()}}
 
 /* ---------- HTTP server ---------- */
 const server=http.createServer(async(req,res)=>{
@@ -837,6 +972,14 @@ const server=http.createServer(async(req,res)=>{
     /* Public health probe: no secrets, no stack traces. Consumed by /status and by
        uptime checks. `presentation` reports whether the live hub is reachable. */
     if(p==='/health')return json(res,200,{ok:true,app:APP,version:VERSION,presentation:'operational',sessionActive:!!session.code,listeners:session.listeners.size,uptime:Math.round(process.uptime()),serverTime:Date.now()});
+    if(p==='/runtime-config.js'&&req.method==='GET'){
+      const config={supabaseUrl:SUPABASE_URL,supabaseAnonKey:SUPABASE_PUBLISHABLE_KEY,supabaseGoogleEnabled:SUPABASE_GOOGLE_ENABLED};
+      const script='window.KB_RUNTIME_CONFIG=Object.freeze('+JSON.stringify(config)+');\n';
+      headers(res,'application/javascript; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('Content-Length',Buffer.byteLength(script));return res.end(script);
+    }
+    /* Do not let first requests mutate the local account file while the optional
+       Supabase premium-store bootstrap is still choosing its canonical snapshot. */
+    if(p.startsWith('/api/'))await supabaseStoreInitialization;
     /* Discovery must never hand the pairing code to anyone on the LAN who asks. */
     if(p==='/api/network')return json(res,200,{ok:true,port:PORT,addresses:sortedAddresses(),url:baseUrl(),sessionActive:!!session.code,listeners:session.listeners.size});
     if(p==='/api/analytics/pageview'){
@@ -859,6 +1002,27 @@ const server=http.createServer(async(req,res)=>{
     }
 
     if(p==='/api/premium/config'&&req.method==='GET')return json(res,200,{ok:true,...premiumPublic()});
+    if(p==='/api/auth/supabase/session'&&req.method==='POST'){
+      res.setHeader('Cache-Control','no-store');
+      const bearer=String(req.headers.authorization||'').match(/^Bearer\s+(.+)$/i)?.[1]||'';
+      if(!bearer)return json(res,401,{ok:false,error:'Supabase sign-in is required'});
+      const payload=await body(req);
+      const requestedReferralCode=String(payload?.referralCode||'').trim().toUpperCase().slice(0,32);
+      let identity;try{identity=await verifySupabaseAccessToken(bearer)}catch(error){return json(res,503,{ok:false,error:error.message||'Could not verify Supabase sign-in'})}
+      if(!identity)return json(res,401,{ok:false,error:'Supabase session is invalid or expired'});
+      if(!identity.emailVerified)return json(res,403,{ok:false,error:'Confirm your email address before continuing'});
+      if(identity.email===PREMIUM_CONFIG.adminEmail)return json(res,403,{ok:false,error:'Administrator accounts sign in with the configured administrator password.'});
+      const active=sessionRecord(req);
+      if(active&&active.authProvider==='supabase'&&active.supabaseUserId===identity.id){
+        createAuthSession(req,res,{userId:active.user.id,role:'user',email:active.user.email,authProvider:'supabase',supabaseUserId:identity.id});
+        savePremiumStore();
+        return json(res,200,{ok:true,user:publicUser(active.user)});
+      }
+      const account=linkSupabaseAccount(identity,requestedReferralCode);
+      createAuthSession(req,res,{userId:account.user.id,role:'user',email:account.user.email,authProvider:'supabase',supabaseUserId:identity.id});
+      savePremiumStore();
+      return json(res,200,{ok:true,user:publicUser(account.user),created:account.created,linked:account.linked});
+    }
     /* Paystack's signed webhook is the reliable activation path when a customer
        closes the checkout tab or the browser return is interrupted. The redirect
        verifier below remains as a second confirmation route. */
@@ -886,6 +1050,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,{ok:true,ignored:!['charge.success','charge.failed'].includes(event?.event)});
     }
     if(p==='/api/auth/register'&&req.method==='POST'){
+      if(process.env.NODE_ENV!=='test')return json(res,410,{ok:false,error:'New accounts are created with Supabase Auth in the current KINGDOM BIBLE app.'});
       const b=await body(req);
       if(!await requireRecaptcha(b?.recaptchaToken,'register',res))return;
       const email=String(b.email||'').trim().toLowerCase(),password=String(b.password||''),name=String(b.name||'').trim().slice(0,80),ref=String(b.referralCode||'').trim().toUpperCase();
@@ -905,7 +1070,11 @@ const server=http.createServer(async(req,res)=>{
       const b=await body(req);
       if(!await requireRecaptcha(b?.recaptchaToken,'login',res))return;
       const email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
-      if(email===PREMIUM_CONFIG.adminEmail&&PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{persistentSession:true});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
+      if(email===PREMIUM_CONFIG.adminEmail){
+        if(PREMIUM_CONFIG.adminPassword&&password===PREMIUM_CONFIG.adminPassword){createAuthSession(req,res,{role:'admin',email});audit('admin.login',email,{persistentSession:true});return json(res,200,{ok:true,user:{email,role:'admin',plan:'unlimited',status:'admin'}})}
+        return json(res,401,{ok:false,error:'Email or password is incorrect'});
+      }
+      if(process.env.NODE_ENV!=='test')return json(res,410,{ok:false,error:'Member passwords are managed by Supabase Auth. Sign in from the current KINGDOM BIBLE app.'});
       const u=premiumStore.users.find(x=>x.email===email);
       if(!u||!passwordOk(password,u.passwordHash))return json(res,401,{ok:false,error:'Email or password is incorrect'});
       /* A Google-only account has a random throwaway password. Saying so is far more
@@ -914,7 +1083,7 @@ const server=http.createServer(async(req,res)=>{
       createAuthSession(req,res,{userId:u.id,role:'user',email:u.email});audit('auth.login',u.id,{persistentSession:true});return json(res,200,{ok:true,user:publicUser(u)});
     }
     if(p==='/api/auth/me'&&req.method==='GET'){
-      const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin'}:publicUser(s.user)});
+      const s=sessionRecord(req);if(!s)return json(res,200,{ok:true,user:null});return json(res,200,{ok:true,user:s.role==='admin'?{email:s.email,role:'admin',plan:'unlimited',status:'admin',authId:s.supabaseUserId||null,authProvider:s.authProvider||'legacy-admin'}:publicUser(s.user)});
     }
     if(p==='/api/payments/initialize'&&req.method==='POST'){
       const s=requireAuth(req,res);if(!s)return;
@@ -1145,6 +1314,7 @@ const server=http.createServer(async(req,res)=>{
     }
 
     if(p==='/api/auth/google'&&req.method==='POST'){
+      if(process.env.NODE_ENV!=='test')return json(res,410,{ok:false,error:'Google sign-in must be configured as a Supabase Auth provider before use.'});
       let g;const gb=await body(req);
       if(!await requireRecaptcha(gb?.recaptchaToken,'google_signin',res))return;
       try{g=await verifyGoogleCredential(String(gb.credential||''))}catch(e){return json(res,400,{ok:false,error:e.message})}
@@ -1205,6 +1375,7 @@ const server=http.createServer(async(req,res)=>{
        single-use code is emailed automatically. Otherwise the administrator-assisted
        WhatsApp path remains available. Responses never reveal whether an email exists. */
     if(p==='/api/auth/password/forgot'&&req.method==='POST'){
+      if(process.env.NODE_ENV!=='test')return json(res,410,{ok:false,error:'Password recovery is handled by Supabase Auth. Use “Forgot password?” in the current app.'});
       const requestStartedAt=Date.now(),b=await body(req);
       if(!await requireRecaptcha(b?.recaptchaToken,'password_forgot',res))return;
       const email=String(b.email||'').trim().toLowerCase();
@@ -1240,6 +1411,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,202,{ok:true,message,passwordResetEmailEnabled:emailEnabled});
     }
     if(p==='/api/auth/password/reset'&&req.method==='POST'){
+      if(process.env.NODE_ENV!=='test')return json(res,410,{ok:false,error:'Password recovery is handled by Supabase Auth. Use the recovery link from your email.'});
       const b=await body(req);
       if(!await requireRecaptcha(b?.recaptchaToken,'password_reset',res))return;
       const email=String(b.email||'').trim().toLowerCase(),code=String(b.code||'').replace(/\D/g,''),password=String(b.newPassword||'');

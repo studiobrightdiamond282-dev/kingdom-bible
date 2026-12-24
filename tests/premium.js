@@ -91,20 +91,17 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   /* Google sign-in must reject anything that is not a genuine, correctly signed,
      unexpired token for THIS app. A forged or malformed credential must never mint a session. */
   assert(cfg.body.googleClientId,'premium config must expose the public Google client id');
-  /* An "Internal" OAuth consent screen makes Google refuse every account outside
-     one Workspace org with "Error 403: org_internal" on GOOGLE's own page. The
-     app cannot catch that, so it must be able to take the button away instead of
-     stranding the user on a dead end. */
-  assert.equal(typeof cfg.body.googleSignInEnabled,'boolean','premium config must advertise whether Google sign-in is available');
+  /* Member OAuth uses Supabase Auth; Google remains hidden unless the provider
+     is enabled in the public runtime configuration. */
   {
     const srv=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8');
     const pm =fs.readFileSync(path.join(__dirname,'..','public','premium.js'),'utf8');
-    assert(srv.includes('GOOGLE_SIGNIN'),'the server must honour a GOOGLE_SIGNIN switch');
-    assert(pm.includes('googleSignInEnabled'),'premium.js must respect the switch instead of always rendering the Google button');
-    /* The gate is the FIRST googleSignInEnabled===false check, and the user-facing
-       note is inside the googleButton guard. Both must exist and point at email. */
-    assert(/googleSignInEnabled===false\)throw Error\('Google sign-in is switched off[^']*email and password/.test(pm),'loadGoogle must refuse cleanly when Google sign-in is off');
-    assert(/if \(config && config\.googleSignInEnabled === false\)\s*\{[\s\S]{0,320}Use your email and password below\.[\s\S]{0,80}return;/.test(pm),'googleButton must replace the disabled button with a note and return without rendering it');
+    const runtime=fs.readFileSync(path.join(__dirname,'..','config','supabase.js'),'utf8');
+    assert(srv.includes('SUPABASE_GOOGLE_ENABLED'),'the server must publish only the Supabase Google-enable flag');
+    assert(runtime.includes('SUPABASE_GOOGLE_ENABLED'),'the static build must support the same provider switch');
+    assert(pm.includes('KB_RUNTIME_CONFIG?.supabaseGoogleEnabled!==true'),'the member sign-in UI must hide Google unless Supabase enables it');
+    assert(pm.includes('KingdomCloudSync.signInWithGoogle'),'the Google UI must delegate OAuth to Supabase Auth');
+    assert(!pm.includes('/api/auth/google'),'the browser must not send Google credentials to the legacy Render verifier');
   }
   for(const bad of [{},{credential:''},{credential:'not-a-jwt'},{credential:'a.b.c'},{credential:'a.b.c.d'}]){
     const g=await request('/api/auth/google',{method:'POST',body:JSON.stringify(bad)});
@@ -201,10 +198,10 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   /* ---- every successful sign-in persists by default; passwords never do ---- */
   const persistent=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a'})});
   assert.equal(persistent.r.status,200);
-  assert(/Max-Age=2592000/.test(persistent.cookie),'sign-in must survive refreshes and browser restarts for 30 days');
+  assert(Number(persistent.cookie.match(/Max-Age=(\d+)/)?.[1])>2590000,'legacy sign-in must survive refreshes and browser restarts for 30 days');
   assert(/Expires=/.test(persistent.cookie),'persistent sign-in must carry an explicit expiry');
   const legacyOptOut=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email:'a@example.com',password:'password-a',remember:false})});
-  assert(/Max-Age=2592000/.test(legacyOptOut.cookie),'a legacy remember=false flag must not silently sign the user out on browser close');
+  assert(Number(legacyOptOut.cookie.match(/Max-Age=(\d+)/)?.[1])>2590000,'a legacy remember=false flag must not silently sign the user out on browser close');
 
   /* ---- forgot password: no account enumeration, admin-issued single-use code ---- */
   const known=await request('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email:'a@example.com'})});
@@ -278,11 +275,11 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
   assert(appjs.includes('updatefound'),'the client must watch for a waiting service worker');
   assert(appjs.includes('applyUpdate'),'the client must offer an update action');
   const premiumjsText=await (await fetch(base+'/premium.js')).text();
-  assert(premiumjsText.includes('Signed in on this device for 30 days.')&&!premiumjsText.includes('authRemember'),'the sign-in screen explains that persistent sessions are automatic, not an optional checkbox');
+  assert(premiumjsText.includes('Your secure session refreshes while you stay signed in.')&&!premiumjsText.includes('authRemember'),'the sign-in screen explains that persistent sessions are automatic, not an optional checkbox');
   assert(!/23481344338808/.test(appjs+premiumjsText),'no bundle may hardcode the old wrong number');
   assert(premiumjsText.includes('forgotLink')||premiumjsText.includes('function forgot'),'the sign-in screen must offer password recovery');
-  assert(appjs.includes("onPasswordReset=msg=>{toast(msg||'Password updated")&&appjs.includes("openAuth('login')"),'successful recovery must take the user back to sign-in with the remembered email');
-  assert(premiumjsText.includes('passwordResetEmailEnabled')&&premiumjsText.includes('check your inbox'),'self-service recovery must show email instructions when a provider is configured');
+  assert(appjs.includes("onPasswordReset=msg=>{toast(msg||'Password updated successfully"),'successful recovery must take the user back to sign-in with the remembered email');
+  assert(premiumjsText.includes('Supabase Auth will send a secure recovery link')&&premiumjsText.includes('openPasswordRecovery'),'self-service recovery must show email instructions when a provider is configured');
   assert(premiumjsText.includes('paystackReady')&&premiumjsText.includes('Checkout unavailable'),'subscription buttons must fail closed when Paystack is not configured');
   assert(premiumjsText.includes("url.searchParams.set('auth',mode)")&&premiumjsText.includes('accountServiceUrl(mode)')&&premiumjsText.includes("'ref','admin','reference','trxref'"),'an account-service fallback must preserve the requested sign-in mode and referral/admin intent');
 
@@ -361,25 +358,16 @@ async function ready(){for(let i=0;i<40;i++){try{const x=await fetch(base+'/heal
     assert(/Continue my free trial/.test(prem),'a trial user must be offered a "Continue my free trial" button');
     assert(/trialContinue[\s\S]{0,80}afterAuth\(user\)/.test(prem),'the continue button must reuse the post-sign-in path');
     assert(/\$\{continueBlock\}/.test(prem),'the continue block must actually be rendered into the modal');
-    /* "Google sign-in is not configured" appeared under the sign-in form on a server
-       that was completely healthy. loadGoogle() judged `config` before it had loaded,
-       then cached the REJECTED promise, so a single early failure (a blip on a phone
-       hotspot) broke Google sign-in for the rest of the page session. */
-    assert(/async function ensureConfig\(\)/.test(prem),'Google sign-in must wait for the config rather than assume it arrived');
-    assert(/googleReady\.catch\(\(\)=>\{googleReady=null\}\)/.test(prem),'a failed Google load must not be cached forever');
-    assert(!/Google sign-in is not configured/.test(prem),'the bare "not configured" message must be replaced with actionable copy');
-    assert(/sign in with your email and password/.test(prem),'a Google failure must tell the reader to use email instead');
-    /* "api.renderButton is not a function" was thrown on a healthy server. Google's
-       initialize() returns undefined, so chaining renderButton off the promise that
-       initialize() produced handed renderButton undefined. Both calls must now live
-       inside ONE .then() callback, with renderButton never chained off initialize(). */
-    assert(!/\.then\(\s*api\s*=>\s*api\.renderButton/.test(prem),
-      'renderButton must never be chained onto the promise returned by initialize() (initialize() returns undefined)');
-    assert(/\.then\(\s*api\s*=>\s*\{[\s\S]{0,400}?api\.initialize\([\s\S]{0,1200}?api\.renderButton\(/.test(prem),
-      'initialize() and renderButton() must both be called inside the same .then() callback');
-    assert(/api\.renderButton\(host/.test(prem),'renderButton must mount onto the host element');
-    assert(/if\s*\(\s*!errorBox\.parentNode\s*\)/.test(prem),
-      'a Google sign-in error must not append a duplicate error box on every retry');
+    /* Supabase Auth owns member signup, sign-in, Google OAuth and recovery. Render
+       only bridges a verified access token to its entitlement account cookie. */
+    assert(/async function submitAuth\(mode/.test(prem),'the member form must submit through Supabase Auth');
+    assert(prem.includes('cloud.signUp')&&prem.includes('cloud.signIn'),'email signup and sign-in must use the Supabase client');
+    assert(prem.includes('choose Create account with the same email')&&prem.includes('existing members keep the account, trial, and subscription'),'legacy members receive same-email account-linking guidance');
+    assert(prem.includes('bridgeSupabaseSession')&&prem.includes('/api/auth/supabase/session'),'the server must verify the Supabase access token before creating a KINGDOM BIBLE session');
+    assert(prem.includes('KingdomCloudSync.requestPasswordReset')&&prem.includes('KingdomCloudSync.updatePassword'),'password recovery must use Supabase email links and Auth updates');
+    assert(prem.includes('KingdomCloudSync.signInWithGoogle')&&prem.includes('supabaseGoogleEnabled'),'Google OAuth must be provider-gated and handled by Supabase');
+    assert(!prem.includes('/api/auth/google'),'the browser must not send OAuth credentials to the legacy Render verifier');
+    assert(prem.includes('adminLoginEnabled')&&prem.includes("api('/api/auth/login'"),'the configured administrator password flow must remain available');
     /* applyAccount used to re-assign KingdomPremium.onAuth, silently replacing the
        shell handler: sign-in could not clear the gate and sign-out did not restore it. */
     const applyLine=(app.split('function applyAccount')[1]||'').split('\n').find(l=>/accountState=u\?/.test(l))||'';

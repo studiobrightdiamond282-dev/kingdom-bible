@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "KINGDOM BIBLE Local API",
-    "version": "1.3.3",
+    "version": "1.4.0",
     "description": "Ministry hub for hosted or local Bible presentation: LAN discovery, service-code pairing, server-side Scripture resolution and live streaming. Session codes stay in memory and protected actions require a valid code."
   },
   "paths": {
@@ -98,24 +98,43 @@
         "responses": { "200": { "description": "Event handled or safely ignored" }, "401": { "description": "Invalid signature" }, "503": { "description": "Webhook secret is not configured" } }
       }
     },
+    "/api/auth/supabase/session": {
+      "post": {
+        "summary": "Exchange a verified Supabase Auth token for a KINGDOM BIBLE account session",
+        "description": "The server verifies the bearer token with Supabase Auth, requires a confirmed email, links a matching legacy account by verified email, and issues an HttpOnly account-service cookie. Passwords are never sent to this endpoint.",
+        "parameters": [ { "name": "Authorization", "in": "header", "required": true, "schema": { "type": "string" }, "description": "Bearer <Supabase access token>" } ],
+        "requestBody": {
+          "required": false,
+          "content": { "application/json": { "schema": { "type": "object", "properties": { "referralCode": { "type": "string", "maxLength": 32 } } } } }
+        },
+        "responses": {
+          "200": { "description": "Verified member session issued" },
+          "401": { "description": "Missing, invalid, or expired Supabase token" },
+          "403": { "description": "Email is not confirmed or identity is reserved for the administrator" },
+          "409": { "description": "Legacy account email is ambiguous or already linked to another identity" },
+          "503": { "description": "Supabase Auth could not be reached or configured" }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
-        "summary": "Sign in with email and password",
-        "description": "Set `remember: true` to receive a 30-day session cookie instead of one that ends with the browser. Passwords are never stored in the browser.",
+        "summary": "Authenticate the configured administrator; member sign-in uses Supabase Auth",
+        "description": "Legacy member credentials are accepted only in `NODE_ENV=test`. In production this route authenticates the configured administrator password and returns an HttpOnly account-service cookie.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Credentials" } } }
         },
         "responses": {
-          "200": { "description": "Signed in" },
-          "401": { "description": "Incorrect details, or the account uses Google sign-in" }
+          "200": { "description": "Administrator signed in" },
+          "401": { "description": "Administrator email or password is incorrect" },
+          "410": { "description": "Legacy member password login is disabled in production" }
         }
       }
     },
     "/api/auth/password/forgot": {
       "post": {
-        "summary": "Request a password reset code",
-        "description": "Always returns the same message to prevent account enumeration. When EMAIL_API_KEY and EMAIL_FROM are configured, sends a single-use code through the configured Resend-compatible API; otherwise an administrator issues it from the portal.",
+        "summary": "Legacy/test password-reset request (production recovery uses Supabase Auth)",
+        "description": "Production returns 410; member recovery is handled by Supabase Auth email links. In NODE_ENV=test this legacy route returns a generic response to prevent account enumeration and can issue a single-use code through the configured email provider or administrator portal.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailOnly" } } }
@@ -125,8 +144,8 @@
     },
     "/api/auth/password/reset": {
       "post": {
-        "summary": "Set a new password using a one-time code",
-        "description": "Codes are single-use, expire after 30 minutes, and are stored only as hashes. A successful reset ends every existing session for that account.",
+        "summary": "Legacy/test one-time-code reset (production uses Supabase Auth)",
+        "description": "Production returns 410; members set a new password through their Supabase Auth recovery link. In NODE_ENV=test, codes are single-use, expire after 30 minutes, and are stored only as hashes. A successful reset ends every existing session for that account.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PasswordReset" } } }
