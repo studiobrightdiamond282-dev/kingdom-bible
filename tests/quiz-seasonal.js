@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const vm=require('node:vm');
 const bank=require('../public/quiz-bank.js');
 const quiz=require('../public/quiz-engine.js');
 const seasonal=require('../public/seasonal.js');
@@ -70,6 +71,43 @@ for(const script of ['/seasonal.js','/quiz-engine.js','/quiz-bank.js']){
 }
 assert.ok(app.includes('quiz:renderQuiz'),'the authenticated app router must expose the quiz route');
 assert.ok(app.includes("['quiz','✧','Bible Quiz']"),'desktop and mobile navigation must expose the quiz route');
+assert.match(app,/<details open class="card quiz-review"/,'quiz answer review is expanded immediately after each attempt');
+assert(app.includes('Your answer:')&&app.includes('Correct answer:'),'review distinguishes the submitted answer from the correct answer');
+assert(app.includes('openReference(button.dataset.quizRef)'),'review references open in the Bible reader');
 assert.ok(index.includes('data-seasonal-manifest')&&index.includes('data-seasonal-logo'),'the main shell must expose seasonal manifest and logo targets');
 
-console.log('Quiz and seasonal tests passed: daily rotation, scoring, seasonal dates/assets, app integration, and offline dependencies.');
+/* Render a completed attempt in isolation and assert the user-facing review is
+   expanded, labels correct/wrong/skipped answers, and can open cited Scripture. */
+const renderStart=app.indexOf('function renderQuizResult(){'),renderEnd=app.indexOf('\nfunction canvasRoundRect',renderStart);
+assert(renderStart>=0&&renderEnd>renderStart,'quiz result renderer is present');
+const resultMain={innerHTML:''},resultElements=new Map(),opened=[];
+for(const id of ['#quizHome','#quizAgain','#certificateName','#certificateNamePreview','#downloadCertificate','#shareCertificate'])resultElements.set(id,{value:'Reader',textContent:''});
+const refButtons=['Genesis 6:14','Mark 12:28','John 3:16'].map(ref=>({dataset:{quizRef:ref},onclick:null}));
+const resultContext={
+  window:{KingdomQuiz:{rankForScore:()=>({icon:'✧',title:'Word Explorer'})},KingdomSeasonal:{assets:{normal:{logo:'/assets/logo.png'}}}},
+  document:{body:{dataset:{season:'normal'}}},
+  state:{profile:{name:'Reader'},quizStats:{lastResult:{day:'2026-11-18',correct:1,total:3,percent:33,points:100,bestStreak:1,answers:[1,1,null],questions:[
+    {prompt:'Who built the ark?',options:['Moses','Noah','David','Peter'],answer:1,reference:'Genesis 6:14'},
+    {prompt:'Who denied Jesus?',options:['Peter','John','Paul','Thomas'],answer:0,reference:'Mark 14:66-72'},
+    {prompt:'What did Jesus promise?',options:['A crown','A harvest','Eternal life','A kingdom'],answer:2,reference:'John 3:16'}
+  ]}}},
+  $:selector=>selector==='#main'?resultMain:(resultElements.get(selector)||{}),
+  $$:selector=>selector==='[data-quiz-ref]'?refButtons:[],
+  esc:value=>String(value??''),quizDateLabel:()=> 'November 18, 2026',currentQuizName:()=> 'Reader',
+  navigate:()=>{},startDailyQuiz:()=>{},downloadQuizCertificate:()=>{},shareQuizCertificate:()=>{},save:()=>{},
+  openReference:ref=>opened.push(ref),
+};
+vm.createContext(resultContext);
+vm.runInContext(`${app.slice(renderStart,renderEnd)}\nglobalThis.renderQuizResult=renderQuizResult;`,resultContext,{filename:'renderQuizResult.js'});
+resultContext.renderQuizResult();
+assert.match(resultMain.innerHTML,/<details open class="card quiz-review"/,'completed quiz review is visible without opening a disclosure');
+assert.match(resultMain.innerHTML,/quiz-review-label">Correct</,'correct answers are explicitly labeled');
+assert.match(resultMain.innerHTML,/quiz-review-label">Incorrect</,'wrong answers are explicitly labeled');
+assert.match(resultMain.innerHTML,/quiz-review-label">Skipped</,'skipped answers are explicitly labeled');
+assert.match(resultMain.innerHTML,/Your answer:<\/span> Noah/,"review displays the player's selected answer");
+assert.match(resultMain.innerHTML,/Correct answer:<\/span> <b>Noah<\/b>/,'review displays the correct answer');
+assert.match(resultMain.innerHTML,/Your answer:<\/span> <em>Skipped<\/em>/,'review distinguishes a skipped answer');
+assert.match(resultMain.innerHTML,/data-quiz-ref="Genesis 6:14">Read Genesis 6:14/,'each Scripture citation is an actionable reader link');
+refButtons[0].onclick();assert.deepEqual(opened,['Genesis 6:14'],'a reference link opens the cited passage in the Bible reader');
+
+console.log('Quiz and seasonal tests passed: daily rotation, scoring, automatically visible answer review, Scripture links, seasonal dates/assets, app integration, and offline dependencies.');

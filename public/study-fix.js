@@ -1,8 +1,9 @@
-/* KINGDOM BIBLE — Study intent fix (local-first, offline-safe).
-   Overrides the intent-blind answerStudy from app.js: prayer-point requests
-   now return prayer points, verse requests return verses with text, and
-   passage queries keep the verse-anchored study. No network, no new deps. */
+/* KINGDOM BIBLE — Study intent fix.
+   The app owns authenticated AI requests; this later-loaded script preserves
+   that handler when the server AI is enabled and keeps reviewed local study
+   responses available when it is not. Provider calls remain same-origin. */
 (function () {
+var accountAnswerStudy = typeof window.answerStudy === 'function' ? window.answerStudy : null;
 var VERSES = {
   faith: ['Hebrews 11:1', 'Romans 10:17', 'James 2:17', 'Mark 11:24'],
   prayer: ['Philippians 4:6', '1 Thessalonians 5:17', 'Matthew 6:6', 'Jeremiah 33:3'],
@@ -95,18 +96,27 @@ function citeBtn(r) { return '<button class="citation" data-ref="'+esc(r)+'">'+e
 async function fixedAnswerStudy(q) {
   q = String(q || '').trim();
   if (!q) return;
+  var aiReady = false;
+  try { aiReady = !!window.KingdomPremium?.config?.()?.aiReady; } catch (e) {}
+  if (aiReady && accountAnswerStudy) return accountAnswerStudy(q);
+  var fact = typeof studyFactAnswer === 'function' ? studyFactAnswer(q) : null;
   var box = document.querySelector('#aiMessages');
   var safeQ = esc(q);
   box.innerHTML = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><p>Studying...</p></div>';
   var v = null, refs = [];
   try { var pp = parseRef(q); if (pp && pp.verse != null) v = await getVerse(q); } catch (e) { v = null; }
   if (!v) { var refMatch = q.match(/([1-3]?\s?[A-Za-z]+(?:\s+of\s+[A-Za-z]+)?\s+\d+\s*:\s*\d+)/i); if (refMatch) { try { v = await getVerse(refMatch[1]); } catch (e) { v = null; } } }
-  if (!v && state.aiContext) v = state.aiContext;
+  if (!v && !fact && state.aiContext) v = state.aiContext;
   if (v) { try { var d = await loadXrefs(v.book); refs = (d[v.ref] || []).slice(0, 7); } catch (e) { refs = []; } }
   var low = q.toLowerCase();
   var isPrayer = /prayer\s*points?|\bpray\b|\bprayers?\b|intercess|declaration/i.test(low);
   var topic = extractTopic(q), key = resolveKey(topic), html = '';
-  if (v && isPrayer) {
+  if (fact) {
+    var factVerses = await refTexts(fact.refs, state.reader.translation);
+    html = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><div class="eyebrow">LOCAL SCRIPTURE ANSWER</div>'
+      + '<h3>Direct answer</h3><p>'+esc(fact.answer)+'</p><h3>Scripture support · '+esc(TR[state.reader.translation]||'KJV')+'</h3>'
+      + verseCards(factVerses) + '<p>These passages identify the person and describe the arrest scene. Read the surrounding chapters for the full narrative.</p></div>';
+  } else if (v && isPrayer) {
     html = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><div class="eyebrow">PRAYER POINTS</div>'
       + '<h3>Prayer points on '+esc(v.ref)+'</h3><ol>'
       + prayerForVerse(v).map(function (p) { return '<li>'+esc(p)+'</li>'; }).join('') + '</ol>'
@@ -130,15 +140,16 @@ async function fixedAnswerStudy(q) {
     html = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><div class="eyebrow">TOPICAL STUDY</div>'
       + '<h3>Direct answer</h3><p>'+esc(df)+'</p><h3>Relevant Scriptures</h3>'+verseCards(vs2)+'</div>';
   } else {
-    html = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><h3>Try a clearer reference or topic.</h3>'
-      + '<p>Examples: Prayer points on faith, Bible verses about peace, Explain Romans 8:28.</p></div>';
+    html = '<div class="message user">'+safeQ+'</div><div class="ai-answer"><h3>I could not find a verified local match.</h3>'
+      + '<p>Try a specific Bible reference or a reviewed topic, such as faith, grace, prayer, or peace.</p>'
+      + '<div class="notice">Local Scripture study guide · Open-ended AI answers require a configured server provider.</div></div>';
   }
   box.innerHTML = html;
   var cs = box.querySelectorAll('.citation');
   for (var i = 0; i < cs.length; i++) { (function (b) { b.onclick = function () { openReference(b.dataset.ref); }; })(cs[i]); }
   var norm = q.toLowerCase();
   state.aiHistory = state.aiHistory.filter(function (x) { return String(x.question || '').toLowerCase() !== norm; });
-  state.aiHistory.unshift({ question: q, html: html, date: today() });
+  state.aiHistory.unshift({ question: q, html: html, date: today(), source: 'local' });
   state.aiHistory = state.aiHistory.slice(0, 25);
   delete state.aiContext;
   save();

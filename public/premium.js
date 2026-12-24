@@ -4,7 +4,7 @@
 'use strict';
 const root=()=>document.querySelector('#modalRoot');
 const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-let config=null,user=null,googleReady=null,configPromise=null,apiState='unknown',paymentVerification=null,userRevision=0;
+let config=null,user=null,googleReady=null,configPromise=null,recaptchaReady=null,recaptchaSiteKey='',apiState='unknown',paymentVerification=null,userRevision=0;
 function setUser(next){user=next||null;userRevision++;return user}
 /* Support contact is served by the server (/api/premium/config) so the number is defined
    in exactly one place. The literal below is only a fallback for the first paint, before
@@ -95,8 +95,10 @@ function googleButton(mount) {
           }
 
           try {
+            const token=await recaptchaToken('google_signin');
             const data = await apiPost('/api/auth/google', {
               credential: response.credential,
+              recaptchaToken:token,
               referralCode:
                 new URLSearchParams(location.search).get('ref') || ''
             });
@@ -137,6 +139,41 @@ function googleButton(mount) {
     });
 }
 async function apiPost(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
+function loadRecaptcha(){
+  const key=String(config?.recaptchaSiteKey||'');
+  if(!config?.recaptchaEnabled||!key)return Promise.resolve(null);
+  if(recaptchaSiteKey!==key){recaptchaSiteKey=key;recaptchaReady=null}
+  const waitUntilReady=api=>new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('reCAPTCHA took too long to load. Please try again.')),12000);
+    try{api.ready(()=>{clearTimeout(timer);resolve(api)})}catch(error){clearTimeout(timer);reject(error)}
+  });
+  if(g.grecaptcha?.execute&&!recaptchaReady)recaptchaReady=waitUntilReady(g.grecaptcha);
+  if(!recaptchaReady){
+    recaptchaReady=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='https://www.google.com/recaptcha/api.js?render='+encodeURIComponent(key);
+      script.async=true;script.defer=true;
+      script.onload=()=>{
+        if(!g.grecaptcha?.execute||!g.grecaptcha?.ready){recaptchaReady=null;reject(Error('reCAPTCHA could not initialize. Please try again.'));return}
+        waitUntilReady(g.grecaptcha).then(resolve,reject);
+      };
+      script.onerror=()=>{recaptchaReady=null;reject(Error('reCAPTCHA could not load. Check your connection and try again.'))};
+      document.head.append(script);
+    });
+    recaptchaReady.catch(()=>{recaptchaReady=null});
+  }
+  return recaptchaReady;
+}
+async function recaptchaToken(action){
+  const api=await loadRecaptcha();
+  if(!api)return'';
+  try{
+    const token=await api.execute(recaptchaSiteKey,{action});
+    if(typeof token!=='string'||token.length<10)throw Error('Empty verification token');
+    return token;
+  }catch{throw Error('Account verification could not be completed. Please try again.')}
+}
+function recaptchaNotice(){return config?.recaptchaEnabled?'<p class="recaptcha-notice">This site is protected by reCAPTCHA and the Google <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Terms of Service</a> apply.</p>':''}
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
 async function load(){
   if(apiState==='static')return undefined;
@@ -263,7 +300,7 @@ function landing(){shell(`<div class="modal-head"><div><div class="eyebrow">KING
 function auth(mode){
   const remembered=mode==='login'?(localStorage.getItem('kb.lastEmail')||''):'';
   const pendingRef=new URLSearchParams(location.search).get('ref')||'';
-  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row" style="justify-content:space-between"><span style="color:var(--muted);font-size:11px">Signed in on this device for 30 days.</span><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div><div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">${mode==='login'?'WELCOME BACK':'30-DAY FREE TRIAL'}</div><h2>${mode==='login'?'Sign in to KINGDOM BIBLE':'Create your account'}</h2><p>One secure account across reading, study, and Ministry.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="premiumAuth"><div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" value="${esc(remembered)}" required></div><div class="field" style="margin-top:10px"><label>Password</label><div class="password-field"><input id="authPassword" type="password" minlength="8" autocomplete="${mode==='login'?'current-password':'new-password'}" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div>${mode==='register'?`<div class="field" style="margin-top:10px"><label>Name</label><input id="authName" autocomplete="name"></div><div class="field" style="margin-top:10px"><label>Referral code (optional)</label><input id="authReferral" placeholder="KB…" value="${esc(pendingRef)}" autocomplete="off"></div>`:''}${mode==='login'?'<div class="auth-row" style="justify-content:space-between"><span style="color:var(--muted);font-size:11px">Signed in on this device for 30 days.</span><button type="button" class="text-btn" id="forgotLink">Forgot password?</button></div>':''}<div id="googleMount" class="google-mount"></div><div class="auth-divider"><span>or continue with email</span></div>${recaptchaNotice()}<div class="premium-form-error" id="authError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="authBack">Back</button><button class="primary-btn">${mode==='login'?'Sign in':'Start my free trial'}</button></div></form>`);
   bindPasswordToggle();
   const back=root().querySelector('#authBack'),fgt=root().querySelector('#forgotLink');
   if(back)back.onclick=landing;
@@ -277,7 +314,8 @@ function auth(mode){
        localStorage would expose every account on a shared ministry laptop. */
     try{email?localStorage.setItem('kb.lastEmail',email):localStorage.removeItem('kb.lastEmail')}catch{}
     try{
-      const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef})});
+      const token=await recaptchaToken(mode==='login'?'login':'register');
+      const d=await api('/api/auth/'+(mode==='login'?'login':'register'),{method:'POST',body:JSON.stringify({email,password:root().querySelector('#authPassword').value,name:root().querySelector('#authName')?.value,referralCode:root().querySelector('#authReferral')?.value||pendingRef,recaptchaToken:token})});
       setUser(d.user);await afterAuth(user);
     }catch(x){err.textContent=x.message}
   };
@@ -302,14 +340,15 @@ function forgot(){
   const instruction=emailEnabled
     ?'<strong>Next:</strong> check your inbox and spam folder for a one-time code. It expires in 30 minutes. <a href="'+esc(supportText('Password reset help for my KINGDOM BIBLE account'))+'" target="_blank" rel="noopener">Contact support</a> if it does not arrive.'
     :'<strong>How it works:</strong> an administrator sends your 6-digit code. Request one below, then message us on <a href="'+esc(supportText('Password reset for my KINGDOM BIBLE account'))+'" target="_blank" rel="noopener">WhatsApp</a> to receive it.';
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Reset your password</h2><p>Enter your account email and we will arrange a one-time reset code.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="forgotForm"><div class="field"><label>Email</label><input id="forgotEmail" type="email" autocomplete="email" value="${esc(localStorage.getItem('kb.lastEmail')||'')}" required></div><div class="premium-form-error" id="forgotError"></div><div class="premium-notice" style="margin-top:14px">${instruction}</div><div class="modal-actions"><button class="secondary-btn" type="button" id="forgotBack">Back</button><button class="primary-btn">Request code</button></div></form>`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Reset your password</h2><p>Enter your account email and we will arrange a one-time reset code.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="forgotForm"><div class="field"><label>Email</label><input id="forgotEmail" type="email" autocomplete="email" value="${esc(localStorage.getItem('kb.lastEmail')||'')}" required></div><div class="premium-form-error" id="forgotError"></div>${recaptchaNotice()}<div class="premium-notice" style="margin-top:14px">${instruction}</div><div class="modal-actions"><button class="secondary-btn" type="button" id="forgotBack">Back</button><button class="primary-btn">Request code</button></div></form>`);
   root().querySelector('#forgotBack').onclick=()=>auth('login');
   root().querySelector('#forgotForm').onsubmit=async e=>{
     e.preventDefault();
     const err=root().querySelector('#forgotError');err.textContent='';
     const email=root().querySelector('#forgotEmail').value.trim();
     try{
-      const d=await api('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email})});
+      const token=await recaptchaToken('password_forgot');
+      const d=await api('/api/auth/password/forgot',{method:'POST',body:JSON.stringify({email,recaptchaToken:token})});
       try{localStorage.setItem('kb.lastEmail',email)}catch{}
       codeStep(email,d.message);
     }catch(x){err.textContent=x.message}
@@ -317,7 +356,7 @@ function forgot(){
 }
 function codeStep(email,message){
   const contact=`<div class="premium-notice" style="margin-top:14px"><a href="${esc(supportText('Password reset help for my KINGDOM BIBLE account'))}" target="_blank" rel="noopener">Need help? WhatsApp support</a></div>`;
-  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Enter your reset code</h2><p>${esc(message||'Enter the 6-digit code from the administrator.')}</p></div><button class="close-btn" data-premium-close>×</button></div><form id="codeForm"><div class="field"><label>Email</label><input id="codeEmail" type="email" value="${esc(email)}" required></div><div class="field" style="margin-top:10px"><label>6-digit code</label><input id="codeValue" inputmode="numeric" maxlength="6" placeholder="000000" required></div><div class="field" style="margin-top:10px"><label>New password</label><div class="password-field"><input id="codePassword" type="password" minlength="8" autocomplete="new-password" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div><div class="field" style="margin-top:10px"><label>Confirm new password</label><input id="codeConfirm" type="password" minlength="8" autocomplete="new-password" required></div><div class="premium-form-error" id="codeError"></div><div class="modal-actions"><button class="secondary-btn" type="button" id="codeBack">Back</button><button class="primary-btn">Update password</button></div></form>${contact}`);
+  shell(`<div class="modal-head"><div><div class="eyebrow">ACCOUNT RECOVERY</div><h2>Enter your reset code</h2><p>${esc(message||'Enter the 6-digit code from the administrator.')}</p></div><button class="close-btn" data-premium-close>×</button></div><form id="codeForm"><div class="field"><label>Email</label><input id="codeEmail" type="email" value="${esc(email)}" required></div><div class="field" style="margin-top:10px"><label>6-digit code</label><input id="codeValue" inputmode="numeric" maxlength="6" placeholder="000000" required></div><div class="field" style="margin-top:10px"><label>New password</label><div class="password-field"><input id="codePassword" type="password" minlength="8" autocomplete="new-password" required><button type="button" class="password-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false">👁</button></div></div><div class="field" style="margin-top:10px"><label>Confirm new password</label><input id="codeConfirm" type="password" minlength="8" autocomplete="new-password" required></div><div class="premium-form-error" id="codeError"></div>${recaptchaNotice()}<div class="modal-actions"><button class="secondary-btn" type="button" id="codeBack">Back</button><button class="primary-btn">Update password</button></div></form>${contact}`);
   bindPasswordToggle();
   root().querySelector('#codeBack').onclick=forgot;
   root().querySelector('#codeForm').onsubmit=async e=>{
@@ -326,7 +365,8 @@ function codeStep(email,message){
     const pw=root().querySelector('#codePassword').value;
     if(pw!==root().querySelector('#codeConfirm').value){err.textContent='The two passwords do not match';return}
     try{
-      const d=await api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email:root().querySelector('#codeEmail').value.trim(),code:root().querySelector('#codeValue').value,newPassword:pw})});
+      const token=await recaptchaToken('password_reset');
+      const d=await api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email:root().querySelector('#codeEmail').value.trim(),code:root().querySelector('#codeValue').value,newPassword:pw,recaptchaToken:token})});
       close();g.KingdomPremium?.onPasswordReset?.(d.message);
     }catch(x){err.textContent=x.message}
   };
@@ -412,5 +452,5 @@ function bindBuy(){
   });
 }
 function withdraw(){shell(`<div class="modal-head"><div><div class="eyebrow">REFERRAL WALLET</div><h2>Request a withdrawal</h2><p>Minimum ₦1,000. An administrator reviews requests and pays within three working days.</p></div><button class="close-btn" data-premium-close>×</button></div><form id="withdrawForm"><div class="field"><label>Amount (₦)</label><input id="withdrawAmount" type="number" min="1000" step="1" required></div><div class="field" style="margin-top:10px"><label>Account name</label><input id="withdrawName" required></div><div class="field" style="margin-top:10px"><label>Bank code</label><input id="withdrawBank" placeholder="e.g. 058" required></div><div class="field" style="margin-top:10px"><label>Account number</label><input id="withdrawAccount" inputmode="numeric" minlength="10" maxlength="10" required></div><div class="premium-form-error" id="withdrawError"></div><div class="modal-actions"><button class="secondary-btn" type="button" data-premium-close>Cancel</button><button class="primary-btn">Submit request</button></div></form>`);root().querySelector('#withdrawForm').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/wallet/withdraw',{method:'POST',body:JSON.stringify({amount:root().querySelector('#withdrawAmount').value,accountName:root().querySelector('#withdrawName').value,bankCode:root().querySelector('#withdrawBank').value,accountNumber:root().querySelector('#withdrawAccount').value})});setUser(d.user);account()}catch(x){root().querySelector('#withdrawError').textContent=x.message}}}
-g.KingdomPremium={open,openAuth,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});return setUser(d.user)},async wallet(){return api('/api/wallet')},async setPassword(email,code,newPassword){return api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword})})}};
+g.KingdomPremium={open,openAuth,load,onAuth:null,onPasswordReset:null,googleButton,forgot,shareApp,signOut,supportText,referralLink,get user(){return user},status:()=>user?{signedIn:true,status:user.status,plan:user.plan,daysRemaining:user.daysRemaining,name:user.name,email:user.email,avatar:user.avatar||'',referralCode:user.referralCode,walletBalance:user.walletBalance||0}:{signedIn:false,status:'signed_out'},plans:()=>config?.plans||[],config:()=>config,async saveProfile(name,avatar){const d=await api('/api/account/profile',{method:'POST',body:JSON.stringify({name,avatar})});return setUser(d.user)},async wallet(){return api('/api/wallet')},async setPassword(email,code,newPassword){const captcha=await recaptchaToken('password_reset');return api('/api/auth/password/reset',{method:'POST',body:JSON.stringify({email,code,newPassword,recaptchaToken:captcha})})}};
 })(typeof window!=='undefined'?window:globalThis);
