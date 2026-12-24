@@ -7,7 +7,7 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.3.2';
+const APP_VERSION='1.3.3';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
 let activeStorageKey=LS,state=loadState(),books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null;
 /* A fallback is required for older Android System WebView builds that do not

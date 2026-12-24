@@ -1,5 +1,5 @@
 /* Cache version follows package.json so installed clients receive every shipped fix. */
-const VERSION='kingdom-bible-v1.3.2';
+const VERSION='kingdom-bible-v1.3.3';
 const SHELL=[
   '/', '/index.html','/theme-init.js','/styles.css','/demo-tour.css','/demo-tour.js','/app.js','/devotionals.js','/reading-plans.js','/auth-fix.js','/profile-fix.js','/reader-fix.js','/study-fix.js','/audit-fix.js','/premium.js','/qr.js','/hub-probe.js','/analytics.js','/privacy-analytics.js','/bible-ref.js','/voice.js','/seasonal.js','/quiz-engine.js','/quiz-bank.js','/pwa-install.js','/remote.js','/remote.html','/admin.html','/privacy.html','/refund.html','/status.html','/status.js',
   '/search-worker.js','/offline.html','/manifest.json','/manifest-christmas.json','/manifest-2027.json','/favicon.svg','/favicon.png','/favicon-christmas.png','/favicon-2027.png',

@@ -4,6 +4,11 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.3
+
+- **reCAPTCHA v3 initialization is race-safe.** The client waits for Google's ready callback before checking for `execute`, preventing a fast `script.onload` event from rejecting a valid but still-initializing API.
+- **Installed clients refresh.** The app, API version, and service-worker cache advance together so the account fix reaches existing PWA installs.
+
 ## New in v1.3.2
 
 - **Quiz review opens after every result.** The score is followed immediately by a visible per-question review with right/wrong status, the submitted answer or a skipped marker, the correct answer, and a button to open the cited Scripture in the reader.
