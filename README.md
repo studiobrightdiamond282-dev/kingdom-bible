@@ -4,6 +4,18 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.3.2
+
+- **Quiz review opens after every result.** The score is followed immediately by a visible per-question review with right/wrong status, the submitted answer or a skipped marker, the correct answer, and a button to open the cited Scripture in the reader.
+- **Account CAPTCHA support.** reCAPTCHA v3 is verified on the server for registration, password/Google sign-in, and password recovery. The Google secret stays server-only; production activation requires registered keys and allowed hostnames in the Render environment.
+- **PWA update.** The package, server, client, OpenAPI document, and service-worker cache version advance together so installed clients can receive these changes.
+
+## New in v1.3.1
+
+- **Natural-language Bible answers.** The Study assistant now preserves the authenticated, monthly-allowance AI flow even though the later-loaded local Study script adds reviewed local responses. AI prompts receive bounded excerpts from the selected public-domain translation, including retrieval for questions such as “Who betrayed Jesus?”
+- **Clear local fallback.** When AI is unavailable, the app can answer the Judas question from reviewed Scripture references and labels it as a local study answer rather than generated AI. Other unsupported open-ended questions receive a useful local-mode explanation instead of a generic reference error.
+- **PWA update.** The package, server, client, OpenAPI document, and service-worker cache advance together so installed clients can receive this fix.
+
 ## New in v1.3.0
 
 - **Daily Bible Quiz:** a deterministic, date-stable 20-question challenge drawn from 60 questions (5 easy, 7 medium, 8 hard). Replays are unlimited; results include scoring, answer review with Bible references, local attempt history, and a preferred-name certificate to download or share. Attempts stay on this device under the active account profile.
@@ -357,6 +369,12 @@ to the stored pending transaction. The browser return also calls the authenticat
 endpoint, so a lost redirect does not depend on that browser to activate a successful payment.
 Test this end-to-end in an isolated staging deployment with `PAYSTACK_ALLOW_TEST_MODE=true`, then switch the dashboard and both keys to live and leave that flag off in production. Production will not start checkout with test keys by default.
 
+### reCAPTCHA v3 for account actions
+
+Create a reCAPTCHA v3 key in Google's reCAPTCHA admin console and register the production browser domains `kingdom-bible-wine.vercel.app`, `kingdom-bible-velora-7d47.vercel.app`, `kingdom-bible-git-main-velora-7d47.vercel.app`, and `kingdom-bible.onrender.com`. On the **Render account service**, set `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_MIN_SCORE` (default `0.5`), and `RECAPTCHA_ALLOWED_HOSTNAMES` to the exact hostnames Google reports. The Vercel app fetches the public site key from `/api/premium/config`; do not place the secret in Vercel's static bundle, source control, or chat.
+
+The server calls Google's `siteverify` endpoint and checks success, action, score, and hostname for registration, email login, Google sign-in, password-reset requests, and password changes. The secret is sent only from the server. With both keys absent, existing account access remains available while CAPTCHA is not active; a partial setup or missing hostname allowlist returns `503` on those account actions instead of bypassing verification. reCAPTCHA activates only after the keys and hostname allowlist are all set on Render.
+
 The included `server.js` provides email/password signup and login, a 30-day trial, the seven-day
 warning, Paystack initialize/verify/webhook routes, referral wallet entries, withdrawal requests,
 admin free-access grants, and an in-app audit log. The JSON store is suitable for local testing
@@ -431,7 +449,7 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 `GET /health` returns service status without secrets or stack traces:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.0","presentation":"operational",
+{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.2","presentation":"operational",
  "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
 ```
 
@@ -481,7 +499,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.3.0 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
+KINGDOM BIBLE v1.3.2 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
