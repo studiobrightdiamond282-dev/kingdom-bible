@@ -8,8 +8,9 @@
    The trap this module exists to close: a static host answers GET /health
    with **200 text/html** (the SPA rewrite catches every unknown path) and
    with **404** on /api/*. A status-code check therefore reports a dead hub
-   as "live". A hub is only ever considered real when the body is JSON that
-   carries our own application marker.
+   as "live". A hub is only ever considered real when the body is JSON with
+   the minimal status/timestamp contract (or the previous app marker during
+   a rolling deployment).
 
    Dependency-free and DOM-free so it can be unit tested in Node, exactly
    like qr.js. Exposes window.KingdomHub. */
@@ -31,13 +32,22 @@ async function readJSON(path,fetchImpl){
   catch{ return {status:r.status,json:true,body:null,error:false} }
 }
 
+function isHealthPayload(body){
+  if(body&&body.status==='ok'&&typeof body.timestamp==='string'){
+    try{if(new Date(body.timestamp).toISOString()===body.timestamp)return true}catch{}
+  }
+  /* Accept the old response during a rolling deployment, but emit the new minimal
+     contract from the server. */
+  return!!(body&&body.ok===true&&body.app===APP);
+}
+
 /* -> 'online' | 'static' | 'offline' */
 async function probe(fetchImpl){
   const r=await readJSON('/health',fetchImpl);
   /* unreachable: nothing answered at all (a local page whose hub is down) */
   if(r.error)return 'offline';
-  /* real hub: 2xx, JSON, and stamped as this application */
-  if(r.status>=200&&r.status<300&&r.body&&r.body.ok===true&&r.body.app===APP)return 'online';
+  /* real hub: 2xx JSON with a valid public health response */
+  if(r.status>=200&&r.status<300&&isHealthPayload(r.body))return 'online';
   /* everything else is a host with no hub behind it (Vercel, GitHub Pages, file://) */
   return 'static';
 }
@@ -74,5 +84,5 @@ function describe(state){
   };
 }
 
-g.KingdomHub={APP,PORT,probe,isLive,describe,readJSON};
+g.KingdomHub={APP,PORT,probe,isLive,describe,readJSON,isHealthPayload};
 })(typeof window!=='undefined'?window:globalThis);

@@ -1,4 +1,4 @@
-const VERSION='kingdom-bible-v1.2.0';
+const VERSION='kingdom-bible-v1.4.2';
 const SHELL=[
   '/', '/index.html','/styles.css','/app.js','/qr.js','/hub-probe.js','/bible-ref.js','/voice.js','/remote.js','/remote.html',
   '/search-worker.js','/offline.html','/manifest.json','/favicon.png',

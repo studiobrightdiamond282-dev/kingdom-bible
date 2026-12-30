@@ -147,10 +147,14 @@ console.log('\n--- hub hardening ---');
     ok('public state does not leak the service code',pubState.session&&pubState.session.code===null,JSON.stringify(pubState.session));
     const authed=(await post('/api/session/status',{code})).body;
     ok('authenticated status does return the code',authed.session&&authed.session.code===code);
-    /* /status.js and the README both promise this route exists */
-    const h=await j('/health');
-    ok('GET /health answers without secrets',h.status===200&&h.body.ok===true&&h.body.presentation==='operational',JSON.stringify(h.body));
-    ok('health response carries no code or stack trace',!/\bcode\b|stack/i.test(JSON.stringify(h.body)),JSON.stringify(h.body));
+    /* /status.js and the README require a public, minimal health response. */
+    const healthResponse=await fetch(B+'/health');
+    const hBody=await healthResponse.json();
+    ok('GET /health answers without authentication and has the minimal shape',healthResponse.status===200&&hBody.status==='ok'&&Object.keys(hBody).sort().join(',')==='status,timestamp',JSON.stringify(hBody));
+    ok('health timestamp is ISO-8601',Number.isFinite(Date.parse(hBody.timestamp))&&new Date(hBody.timestamp).toISOString()===hBody.timestamp,hBody.timestamp);
+    const headResponse=await fetch(B+'/health',{method:'HEAD'});
+    ok('HEAD /health returns 200 without a response body',headResponse.status===200&&await headResponse.text()==='',`status ${headResponse.status}`);
+    ok('health response carries no code or stack trace',!/\bcode\b|stack/i.test(JSON.stringify(hBody)),JSON.stringify(hBody));
     /* re-presenting the same code must not rotate it and orphan paired phones */
     const again=await post('/api/session/start',{pin:code});
     ok('restarting with the same code keeps it stable',again.body.code===code,again.body.code);

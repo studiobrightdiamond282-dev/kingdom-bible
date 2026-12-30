@@ -41,7 +41,7 @@ A premium, local-first Progressive Web App for Bible reading, Scripture study, p
 - Daily devotional and nine reading plans
 - Scripture memorization practice
 - KINGDOM AI local Scripture study assistant with transparent safety boundaries
-- Ministry Mode with live presentation screen, SSE/BroadcastChannel synchronization, themes, service timer, vMix and OBS guides
+- Ministry Mode with live presentation screen, recent replayable Scripture history, SSE/BroadcastChannel synchronization, themes, service timer, vMix and OBS guides
 - Phone remote with QR pairing, service-code locking, and server-side Scripture resolution
 - Responsive desktop, tablet, mobile, projector and 16:9 display layouts
 - Light, dark, sepia, AMOLED, and high-contrast themes
@@ -86,7 +86,11 @@ Wi-Fi can drive the audience display.
 
 The phone can send verses, step next/previous (crossing chapter and book boundaries),
 blank the screen, and switch look. Verses resolve **server-side**, so the phone never
-downloads the multi-megabyte Bible files.
+downloads the multi-megabyte Bible files. Both the presenter page and phone remote show the
+12 most recent distinct passages; tap a history item to put it back on screen. The phone keeps
+its recent list in that device's local storage, while the live hub shares the active list only
+after service-code authentication. History stores references, translation IDs, and timestamps—not
+Bible text or account data.
 
 **If the phone can't connect**
 
@@ -198,12 +202,18 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 
 ## Health check
 
-`GET /health` returns service status without secrets or stack traces:
+The Render backend's public URL for an external uptime monitor is:
 
-```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.1.1","presentation":"operational",
- "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
-```
+`https://kingdom-bible.onrender.com/health`
+
+`GET /health` returns HTTP 200 with exactly `{ "status": "ok", "timestamp": "<ISO-8601 timestamp>" }`.
+`HEAD /health` is also supported (HTTP 200, JSON headers, no response body). Both methods are
+read-only: the handler runs before rate accounting, authentication, session routes, and the
+static-file fallback; it does not create a ministry session or query a database.
+
+For a best-effort Render Free Web Service warm-up during church hours, see the
+[Render warm-up schedule](docs/render-warmup.md). It includes an important cron-job.org
+third-Friday scheduling caveat and does not promise continuous uptime.
 
 The service **code is never returned** from `/health`, `/api/network` or `/api/state` — only
 from routes authenticated with the code itself. Otherwise anyone on the church Wi-Fi could
@@ -220,14 +230,15 @@ states instead of pretending:
 
 | State | When | What the presenter sees |
 | --- | --- | --- |
-| `online` | `/health` returns real JSON stamped `app: "KINGDOM BIBLE"` | Service code, scannable QR, LAN address, green **Live** |
+| `online` | `/health` returns the minimal `{status:"ok", timestamp:<ISO>}` JSON response (the old app marker is accepted during rollout) | Service code, scannable QR, LAN address, green **Live** |
 | `static` | Host answers, but there is no hub (Vercel) | Instructions to run `npm start`, plus **Check again** |
 | `offline` | Nothing answers (hub stopped) | The same, worded for a local page |
 
 **A status code is never treated as proof.** Vercel answers `GET /health` with **200
 `text/html`** (the SPA rewrite catches every unknown path) and `404` on `/api/*`, so a naive
-`res.ok` check would report a dead hub as live. `hub-probe.js` requires a JSON body carrying
-this application's marker, and the phone remote and `/status` use the same rule.
+`res.ok` check would report a dead hub as live. `hub-probe.js` requires a valid JSON health
+payload (the minimal status/timestamp contract, with compatibility for the previous app marker),
+and the presenter and `/status` page use the same rule.
 
 The card never renders a blank QR canvas, a dashed `------` code or a green **Live** pill
 without a real hub. **Check again** re-probes in place, so once `npm start` is running the
@@ -251,7 +262,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.2.0 — `package.json`, `server.js` and the service-worker cache version are
+KINGDOM BIBLE v1.4.2 — `package.json`, `server.js` and the service-worker cache version are
 kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)

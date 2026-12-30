@@ -30,6 +30,8 @@ const css=fs.readFileSync(path.join(pub,'styles.css'),'utf8');
 assert(css.includes('user-select:none'),'presentation capture must block text selection');
 assert(css.includes('body.presentation-body'),'presentation capture styles missing');
 assert(css.includes('transform-origin:center center'),'presentation block needs a transform origin for long-passage scaling');
+assert(/\.presentation-stage blockquote\{[^}]*font-size:clamp\(40px,6\.8vw,116px\)/.test(css),'audience Scripture text should use the larger responsive display size');
+assert(/\.presentation-stage blockquote\{[^}]*font-weight:700/.test(css),'audience Scripture text should be bold');
 assert(css.includes('body.presentation-body.is-debug'),'presentation status dot must be opt-in so it never renders into a vMix capture');
 assert(css.includes('.remote-body'),'phone remote styles missing');
 assert(css.includes('.connect-card'),'presenter connect card styles missing');
@@ -71,7 +73,7 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.2.0','package.json version');
+assert.equal(pkg.version,'1.4.2','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 

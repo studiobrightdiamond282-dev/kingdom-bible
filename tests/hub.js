@@ -12,8 +12,10 @@ const ok=(name,cond,extra)=>{if(cond){pass++;console.log('  PASS',name)}else{fai
 /* Response doubles mirroring what each host actually returns. */
 const html200={status:200,json:false,body:null};                      // Vercel /health -> SPA shell
 const notFound={status:404,json:false,body:null};                     // Vercel /api/network -> 404
-const liveHub={status:200,json:true,body:{ok:true,app:'KINGDOM BIBLE',version:'1.1.0',presentation:'operational'}};
+const liveHub={status:200,json:true,body:{status:'ok',timestamp:new Date().toISOString()}};
+const legacyHub={status:200,json:true,body:{ok:true,app:'KINGDOM BIBLE',version:'1.1.0',presentation:'operational'}};
 const fakeOk={status:200,json:true,body:{ok:true,app:'SomethingElse'}};// JSON, but not our hub
+const invalidHealth={status:200,json:true,body:{status:'ok',timestamp:'not-a-date'}};
 const htmlOnApi={status:200,json:false,body:null};
 
 (async()=>{
@@ -24,7 +26,9 @@ const htmlOnApi={status:200,json:false,body:null};
     json:async()=>{if(!r.json)throw new SyntaxError('Unexpected token < in JSON');return r.body}
   });
   console.log('\n--- hub detection ---');
-  ok('a real hub is detected as online',await H.probe(async()=>res(liveHub))==='online');
+  ok('the minimal GET /health response proves the hub is online',await H.probe(async()=>res(liveHub))==='online');
+  ok('the previous health response remains compatible during rollout',await H.probe(async()=>res(legacyHub))==='online');
+  ok('an invalid health timestamp is not trusted',await H.probe(async()=>res(invalidHealth))==='static');
   /* the regression: production returns 200 text/html for /health, which a naive
      status check would happily call "online" */
   ok('200 text/html is NOT a hub (Vercel /health)',await H.probe(async()=>res(html200))==='static',

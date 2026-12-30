@@ -78,9 +78,9 @@ const john10Chars=bible.books[42][9].join(' ').length;
 /* Psalm 23:1 — the everyday case: should stay at the large display size. */
 {
   const text='The LORD is my shepherd; I shall not want.';
-  const{stage,box,quote,budget}=scene({height:1080,padding:97,chars:text.length,maxWidth:1500,cssFont:94});
-  const px=fitText(box,stage,94,14);
-  ok('single verse keeps a large, projector-readable size',px>=80,px+'px');
+  const{stage,box,quote,budget}=scene({height:1080,padding:97,chars:text.length,maxWidth:1500,cssFont:116});
+  const px=fitText(box,stage,116,14);
+  ok('single verse uses the larger, projector-readable size',px>=100,px+'px');
   ok('single verse is not shrunk at all',quote.scrollHeight<=budget,Math.round(quote.scrollHeight)+'px vs '+Math.round(budget)+'px');
 }
 
