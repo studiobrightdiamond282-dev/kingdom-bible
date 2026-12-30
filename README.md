@@ -4,6 +4,13 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.2
+
+- **Public Render health contract.** `GET` and `HEAD /health` return HTTP 200 without authentication or side effects; GET contains only `status` and an ISO timestamp. The exact Render URL and best-effort, not-configured warm-up guidance are documented below.
+- **Recent verses on the phone remote.** The paired mobile remote shows up to 12 recent distinct passages from the live hub and can resend one; its local cache stores reference metadata, not Scripture text.
+- **Projector readability.** Audience Scripture remains bold and oversized, with automatic fit-to-frame behavior for long passages and capture windows.
+- **Production baseline preserved.** This release is reconciled with the current 1.4.1 mainline rather than downgrading the Vercel app.
+
 ## New in v1.4.1
 
 - **Supabase Auth owns member identity.** Email/password signup, sign-in, email confirmation, Google OAuth (only when configured), and recovery-link password changes use Supabase Auth. Render verifies Supabase access tokens and issues a short-lived HttpOnly account cookie. The administrator remains on the configured Render password flow; member passwords are not copied into the legacy scrypt store.
@@ -320,7 +327,9 @@ Mode on Render. A code created on Vercel or a local hub cannot be used on a diff
 
 The phone can send verses, step next/previous (crossing chapter and book boundaries), blank the
 display, and switch look. Verses resolve **server-side**, so the phone never downloads the
-multi-megabyte Bible files.
+multi-megabyte Bible files. The phone also shows up to **12 recent distinct Scriptures** from the
+paired hub; that history is cached on the phone and can be tapped to present a verse again. It
+stores references, translation IDs, and timestamps—not verse text or account data.
 
 **If the phone can't connect**
 
@@ -480,12 +489,24 @@ Never place provider secrets in browser code. Use the names in `.env.example` on
 
 ## Health check
 
-`GET /health` returns service status without secrets or stack traces:
+The Render backend's public health-check URL is:
+
+```text
+https://kingdom-bible.onrender.com/health
+```
+
+`GET /health` returns HTTP 200 with exactly a status and ISO-8601 timestamp:
 
 ```json
-{"ok":true,"app":"KINGDOM BIBLE","version":"1.3.2","presentation":"operational",
- "sessionActive":true,"listeners":1,"uptime":412,"serverTime":1757404800000}
+{"status":"ok","timestamp":"2026-11-18T12:00:00.000Z"}
 ```
+
+`HEAD /health` also returns HTTP 200 and the JSON representation headers, with no body. Both
+methods are public and side-effect-free; this route runs before rate limiting and all API or
+static-file routes. It does not create a ministry session, attach listeners, read account data,
+or expose session state. Vercel intentionally does not proxy `/health`; check the Render URL above.
+The best-effort Render warm-up guide is in `docs/render-warmup.md`; no cron job is configured or
+claimed by this release.
 
 The service **code is never returned** from `/health`, `/api/network` or `/api/state`. `/api/state` also requires a valid service code and is sent with `Cache-Control: no-store`; unauthorized requests receive `401` without presentation or timer data. Otherwise anyone on the church Wi-Fi could read live ministry state or the pairing code from a public probe.
 
@@ -501,15 +522,16 @@ states instead of pretending:
 
 | State | When | What the presenter sees |
 | --- | --- | --- |
-| `online` | `/health` returns real JSON stamped `app: "KINGDOM BIBLE"` | Service code and code-bearing phone QR/link for the active hub |
-| `static` | Host has no stamped `/health` hub response (Vercel; app APIs may still be proxied) | Render live-hub link and local setup instructions |
+| `online` | `/health` returns the minimal valid `{status:"ok", timestamp:<ISO>}` JSON (the previous app marker is accepted during rollout) | Service code and code-bearing phone QR/link for the active hub |
+| `static` | Host has no valid JSON `/health` hub response (Vercel; app APIs may still be proxied) | Render live-hub link and local setup instructions |
 | `offline` | Nothing answers on a local hub | Online Render and local restart options |
 
 **A status code is never treated as proof.** Vercel answers `GET /health` with **200
 `text/html`** (the SPA rewrite catches the route), even though `/api/*` is proxied for account
 and app features. A naive `res.ok` check would report a dead ministry hub as live.
-`hub-probe.js` requires a JSON body carrying this application's marker. The phone remote
-distinguishes JSON hub errors from a static-page fallthrough.
+`hub-probe.js` validates the minimal status/timestamp response and temporarily accepts the
+previous app-marker response during rollout. The phone remote distinguishes JSON hub errors
+from a static-page fallthrough.
 
 The card never renders a blank QR canvas, a fake code, or a green **Live** pill without a real
 hub. **Check again** re-probes the local hub; on the static reader, the Render doorway is the
@@ -533,8 +555,8 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.3.2 — `package.json`, `server.js`, `public/app.js` and the service-worker cache version are
-kept in sync, and a smoke test fails the build if they drift.
+KINGDOM BIBLE v1.4.2 — `package.json`, `server.js`, `public/app.js`, the OpenAPI document and
+service-worker cache version are kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
 

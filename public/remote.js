@@ -3,19 +3,63 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const KEY='kingdomRemoteCode';
+const HISTORY_KEY='kingdomRemoteHistory.v1';
+const HISTORY_LIMIT=12;
 const TR={kjv:'King James Version',asv:'American Standard Version',web:'World English Bible',bsb:'Berean Standard Bible',dby:'Darby Bible',ylt:"Young's Literal Translation",gnv:'Geneva Bible'};
 /* short badges for the live-now strip: 'King James Version' must never render as "VERSION" */
 const TRS={kjv:'KJV',asv:'ASV',web:'WEB',bsb:'BSB',dby:'DBY',ylt:'YLT',gnv:'GNV'};
 const trLabel=t=>TRS[t]||String(t||'').toUpperCase()||'—';
+const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function normalizeHistoryItem(item){
+  const ref=String(item?.ref||'').trim().slice(0,80);
+  if(!ref)return null;
+  const rawTime=Number(item.presentedAt);
+  return{ref,translation:TR[item.translation]?item.translation:'kjv',presentedAt:Number.isFinite(rawTime)&&rawTime>0?rawTime:Date.now()};
+}
+const historyKey=item=>String(item.ref||'').trim().toLowerCase()+'|'+String(item.translation||'kjv').toLowerCase();
+function loadHistory(){
+  try{
+    const stored=JSON.parse(localStorage.getItem(HISTORY_KEY)||'[]');
+    if(!Array.isArray(stored))return[];
+    const unique=new Map();
+    for(const raw of stored){const item=normalizeHistoryItem(raw);if(item&&!unique.has(historyKey(item)))unique.set(historyKey(item),item)}
+    return[...unique.values()].sort((a,b)=>b.presentedAt-a.presentedAt).slice(0,HISTORY_LIMIT);
+  }catch{return[]}
+}
 /* Static deployments (e.g. Vercel) have no /api. Start pessimistic and let a real
    response prove otherwise, so a dead hub is never shown as a live connection. */
 let hubOnline=false;
 let code=(location.search.match(/[?&]code=([A-Za-z0-9]{4,6})/)||[])[1]||localStorage.getItem(KEY)||'';
-let tr='kjv', es=null, books=[], busy=false;
+let tr='kjv', es=null, books=[], busy=false, history=loadHistory();
 
 function toast(msg,kind){
   const t=$('#toast');t.textContent=msg;t.className='remote-toast show '+(kind||'');
   clearTimeout(toast._t);toast._t=setTimeout(()=>t.className='remote-toast',1900);
+}
+function historyTime(value){
+  try{return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value))}
+  catch{return 'Recent'}
+}
+function renderHistory(){
+  const root=$('#recentHistory');if(!root)return;
+  root.innerHTML=history.length?history.map((item,index)=>`<button type="button" class="remote-history-item" data-history-index="${index}" aria-label="Present ${escapeHtml(item.ref)} again"><span><strong>${escapeHtml(item.ref)}</strong><small>${trLabel(item.translation)} · ${escapeHtml(historyTime(item.presentedAt))}</small></span><span class="remote-history-arrow" aria-hidden="true">↗</span></button>`).join(''):'<p class="remote-history-empty">No recently presented verses yet.</p>';
+}
+function mergeHistory(incoming){
+  const unique=new Map();
+  for(const raw of [...(Array.isArray(incoming)?incoming:[]),...history]){
+    const item=normalizeHistoryItem(raw);if(!item)continue;
+    const key=historyKey(item),old=unique.get(key);
+    if(!old||item.presentedAt>old.presentedAt)unique.set(key,item);
+  }
+  history=[...unique.values()].sort((a,b)=>b.presentedAt-a.presentedAt).slice(0,HISTORY_LIMIT);
+  try{localStorage.setItem(HISTORY_KEY,JSON.stringify(history))}catch{}
+  renderHistory();
+}
+function rememberHistory(presentation){
+  if(!presentation||presentation.blank)return;
+  const item=normalizeHistoryItem({ref:presentation.ref,translation:presentation.translation,presentedAt:presentation.ts});
+  if(!item||history[0]&&historyKey(history[0])===historyKey(item))return;
+  mergeHistory([item]);
 }
 async function api(path,opts){
   let r;
@@ -48,7 +92,8 @@ async function pair(){
   if(c.length<4)return showPair('Enter the 4–6 character service code shown on the presenter screen.');
   $('#pairBtn').disabled=true;$('#pairBtn').textContent='Connecting…';
   try{
-    await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});
+    const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});
+    mergeHistory(session.presentationHistory);
     code=c;localStorage.setItem(KEY,c);showCtl();openStream();
     toast('Connected','ok');
   }catch(e){ showPair(hubOffline(e.message)); }
@@ -72,8 +117,11 @@ function openStream(){
   if(es){es.close();es=null}
   try{ es=new EventSource('/api/stream?code='+encodeURIComponent(code)); }
   catch(e){ setLink(false); return; }
-  es.addEventListener('hello',e=>{setLink(true);paint(JSON.parse(e.data).presentation)});
+  es.addEventListener('hello',e=>{
+    const snapshot=JSON.parse(e.data);setLink(true);mergeHistory(snapshot.presentationHistory);paint(snapshot.presentation);
+  });
   es.addEventListener('presentation',e=>{setLink(true);paint(JSON.parse(e.data))});
+  es.addEventListener('history',e=>mergeHistory(JSON.parse(e.data)));
   es.onopen=()=>setLink(true);
   es.onerror=()=>setLink(false);
 }
@@ -94,6 +142,7 @@ let live={blank:true};
 function paint(p){
   if(!p)return;
   live=p;
+  rememberHistory(p);
   $('#nowText').textContent=p.blank?'(blank)':(p.text||'Nothing yet');
   $('#nowRef').textContent=p.blank?'':(p.ref||'')+' · '+trLabel(p.translation);
   if(p.theme)[...$('#themeSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.theme===p.theme));
@@ -153,6 +202,12 @@ $('#leaveBtn').onclick=()=>{
   showPair('');$('#codeInput').value='';setLink(false);toast('Disconnected');
 };
 document.addEventListener('click',e=>{
+  const recent=e.target.closest('[data-history-index]');
+  if(recent){
+    const item=history[Number(recent.dataset.historyIndex)];if(!item)return;
+    tr=item.translation;[...$('#trSeg').children].forEach(button=>button.classList.toggle('on',button.dataset.tr===tr));
+    $('#refInput').value=item.ref;$('#sendMsg').textContent='';send();return;
+  }
   const b=e.target.closest('[data-act]');
   if(b){
     const t=b.dataset.act;
@@ -177,8 +232,9 @@ document.addEventListener('click',e=>{
 (async function(){
   $('#codeInput').value=code;
   await loadBooks();
+  renderHistory();
   if(code){
-    try{ await api('/api/session/status',{method:'POST',body:JSON.stringify({code})}); showCtl(); openStream(); }
+    try{ const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code})});mergeHistory(session.presentationHistory);showCtl();openStream(); }
     catch{ showPair(hubOnline?'Previous session expired. Enter the current code.':hubOffline('')); }
   } else showPair(hubOnline?'Enter the service code shown in Ministry Mode.':hubOffline(''));
   if(!hubOnline)setLink(false);
@@ -190,7 +246,7 @@ document.addEventListener('click',e=>{
     try{
       await loadBooks();
       const c=(code||'').trim();
-      if(c){await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});showCtl();openStream();}
+      if(c){const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});mergeHistory(session.presentationHistory);showCtl();openStream();}
       else showPair('The ministry hub is running. Enter the code shown on the presenter screen.');
     }catch(e){ showPair(hubOffline(e.message)); }
     finally{ retry.disabled=false;retry.textContent='Check again'; }

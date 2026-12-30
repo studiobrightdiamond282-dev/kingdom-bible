@@ -163,8 +163,10 @@ assert(mf.name&&mf.short_name&&mf.start_url&&mf.display,'manifest is incomplete'
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 const swSrc=fs.readFileSync(path.join(pub,'sw.js'),'utf8');
 const serverSrc=fs.readFileSync(path.join(root,'server.js'),'utf8');
-assert.equal(pkg.version,'1.4.1','package.json version');
+assert.equal(pkg.version,'1.4.2','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
+assert(app.includes("APP_VERSION='"+pkg.version+"'"),'app.js must report the same version as package.json');
+assert.equal(JSON.parse(fs.readFileSync(path.join(pub,'openapi.json'),'utf8')).info.version,pkg.version,'OpenAPI version must match package.json');
 assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
 
 /* service worker must never serve a cached verse to the live projector */

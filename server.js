@@ -13,7 +13,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 const {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_GOOGLE_ENABLED}=require('./config/supabase.js');
 const SUPABASE_ORIGIN=(()=>{try{return new URL(SUPABASE_URL).origin}catch{return ''}})();
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.4.1';
+const APP='KINGDOM BIBLE',VERSION='1.4.2';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -51,6 +51,16 @@ function headers(res,type='application/json; charset=utf-8',frameable=false){
   res.setHeader('Content-Security-Policy',`default-src 'self'; img-src 'self' data: https://lh3.googleusercontent.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.gstatic.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; connect-src 'self' ${SUPABASE_ORIGIN} https://accounts.google.com https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/ https://www.gstatic.com/recaptcha/; frame-src https://accounts.google.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/; worker-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'`+(frameable?'; frame-ancestors *':''));
 }
 function json(res,status,data){res.statusCode=status;headers(res);res.end(JSON.stringify(data))}
+function health(req,res){
+  const payload=JSON.stringify({status:'ok',timestamp:new Date().toISOString()});
+  res.statusCode=200;
+  headers(res);
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Content-Length',Buffer.byteLength(payload));
+  /* HEAD reports the same representation metadata but never sends a response body. */
+  if(req.method==='HEAD')return res.end();
+  return res.end(payload);
+}
 
 const hits=new Map();
 function rate(req,res,limit=300){
@@ -163,6 +173,18 @@ function baseUrl(){const a=sortedAddresses();return a.length?'http://'+a[0]+':'+
 /* ---------- Live service session (shared by display + phones) ---------- */
 const session={code:null,pinHash:null,createdAt:0,listeners:new Set(),remoteCount:0};
 const state={presentation:{ref:'',label:'',text:'',verses:[],translation:'kjv',theme:'royal',church:'',blank:true,ts:0},timer:null};
+const PRESENTATION_HISTORY_LIMIT=12;
+let presentationHistory=[];
+function presentationHistoryKey(item){return String(item?.ref||'').trim().toLowerCase()+'|'+String(item?.translation||'kjv').toLowerCase()}
+function recordPresentation(presentation){
+  const ref=String(presentation?.ref||'').trim().slice(0,80);
+  const translation=TRANSLATIONS.includes(presentation?.translation)?presentation.translation:'kjv';
+  if(!ref||presentation?.blank||!String(presentation?.text||'').trim())return false;
+  const entry={ref,translation,presentedAt:Date.now()},key=presentationHistoryKey(entry);
+  if(presentationHistory[0]&&presentationHistoryKey(presentationHistory[0])===key)return false;
+  presentationHistory=[entry,...presentationHistory.filter(item=>presentationHistoryKey(item)!==key)].slice(0,PRESENTATION_HISTORY_LIMIT);
+  return true;
+}
 
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex').toUpperCase();
 function newCode(){const A='ACDEFGHJKLMNPQRTUVWXY34679';let c='';const b=crypto.randomBytes(6);for(let i=0;i<6;i++)c+=A[b[i]%A.length];return c}
@@ -185,7 +207,11 @@ function startSession(pin){
 
 /* The service code is a LAN-wide secret: it is what lets a phone drive the projector.
    Only code-authenticated routes may ever echo it back. */
-function snapshot(includeCode){return{presentation:state.presentation,timer:state.timer,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()}}
+function snapshot(includeCode,includeHistory=false){
+  const data={presentation:state.presentation,timer:state.timer,session:{code:includeCode?session.code:null,active:!!session.code,remoteCount:session.remoteCount,listeners:session.listeners.size},serverTime:Date.now()};
+  if(includeHistory)data.presentationHistory=presentationHistory.map(item=>({...item}));
+  return data;
+}
 function broadcast(type,payload){
   const frame='event: '+type+'\ndata: '+JSON.stringify(payload)+'\n\n';
   for(const res of session.listeners){try{res.write(frame)}catch{session.listeners.delete(res)}}
@@ -233,7 +259,9 @@ function applyAction(a){
         blank:!!p.blank,
         ts:Date.now(),
       };
+      const historyChanged=recordPresentation(state.presentation);
       broadcast('presentation',state.presentation);
+      if(historyChanged)broadcast('history',presentationHistory);
       return{ok:true};
     }
     case 'timer':{
@@ -263,7 +291,9 @@ function applyAction(a){
       const r=resolve(list[bi].name+' '+ch+':'+v,cur.translation);
       if(!r)return{ok:false,error:'Cannot advance'};
       state.presentation={...cur,...r,blank:false,ts:Date.now()};
+      const historyChanged=recordPresentation(state.presentation);
       broadcast('presentation',state.presentation);
+      if(historyChanged)broadcast('history',presentationHistory);
       return{ok:true};
     }
     default:return{ok:false,error:'Unknown action'};
@@ -1101,6 +1131,10 @@ function premiumPublic(){const payment=paystackCredentials(),captchaOn=recaptcha
 const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x'),p=u.pathname;
   try{
+    /* Public, side-effect-free uptime probe: run before rate accounting, sessions,
+       database access, and the static-file fallback. Render monitors may use GET
+       or HEAD; neither request starts a ministry session. */
+    if(p==='/health'&&(req.method==='GET'||req.method==='HEAD'))return health(req,res);
     if(!rate(req,res))return;
     if(p==='/api/email/unsubscribe'){
       const token=String(u.searchParams.get('token')||'').trim().slice(0,256);
@@ -1138,9 +1172,6 @@ const server=http.createServer(async(req,res)=>{
       try{return json(res,200,{ok:true,...await runEmailCampaigns()})}
       catch(error){console.error('[email campaigns] Scheduler run failed:',String(error.message||error).slice(0,180));return json(res,503,{ok:false,error:'Email campaigns could not be processed'})}
     }
-    /* Public health probe: no secrets, no stack traces. Consumed by /status and by
-       uptime checks. `presentation` reports whether the live hub is reachable. */
-    if(p==='/health')return json(res,200,{ok:true,app:APP,version:VERSION,presentation:'operational',sessionActive:!!session.code,listeners:session.listeners.size,uptime:Math.round(process.uptime()),serverTime:Date.now()});
     if(p==='/runtime-config.js'&&req.method==='GET'){
       const config={supabaseUrl:SUPABASE_URL,supabaseAnonKey:SUPABASE_PUBLISHABLE_KEY,supabaseGoogleEnabled:SUPABASE_GOOGLE_ENABLED};
       const script='window.KB_RUNTIME_CONFIG=Object.freeze('+JSON.stringify(config)+');\n';
@@ -1626,7 +1657,7 @@ const server=http.createServer(async(req,res)=>{
       const b=await body(req);res.setHeader('Cache-Control','no-store');
       if(!codeValid(b.code))return json(res,401,{ok:false,error:'Incorrect service code'});
       session.remoteCount=Math.max(1,session.remoteCount);
-      return json(res,200,Object.assign({ok:true},snapshot(true)));
+      return json(res,200,Object.assign({ok:true},snapshot(true,true)));
     }
     if(p==='/api/remote/action'&&req.method==='POST'){
       const b=await body(req);
@@ -1657,7 +1688,7 @@ const server=http.createServer(async(req,res)=>{
       if(!codeValid(b))return json(res,401,{ok:false,error:'Incorrect service code'});
       headers(res,'text/event-stream; charset=utf-8');
       res.write('retry: 3000\n\n');
-      res.write('event: hello\ndata: '+JSON.stringify(snapshot())+'\n\n');
+      res.write('event: hello\ndata: '+JSON.stringify(snapshot(false,true))+'\n\n');
       session.listeners.add(res);
       const ping=setInterval(()=>{try{res.write(': ping\n\n')}catch{}},20000);
       req.on('close',()=>{clearInterval(ping);session.listeners.delete(res)});
