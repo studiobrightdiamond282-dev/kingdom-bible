@@ -1,71 +1,108 @@
-# Render free-service warm-up schedule
+# Best-effort Render warm-up plan
 
-## Feasibility
+> **Status: reference only. No cron-job.org job is configured or verified by this release.**
+> The proposed 10-minute cadence below is an example, not a confirmed user setting. An earlier
+> screenshot showed `*/10 * * * *` (all day); it does not prove that a job was saved or limited
+> to the service windows.
 
-A scheduled external `GET` to the Render Web Service is a workable **best-effort warm-up**. Render says a Free Web Service spins down after 15 minutes without inbound traffic and starts spinning up again when its next HTTP request arrives; startup takes about a minute. The existing `GET /health` handler is a good target: it is public, tiny, read-only, and returns HTTP 200 with only `status` and an ISO timestamp.
+## What scheduled pings can and cannot do
 
-This does **not** disable Render's sleep policy outside the scheduled windows, guarantee that every scheduled request arrives on time, or make a Free service production-grade. Render documents 750 Free instance hours per workspace per month and warns that Free instances are not for production. For continuous no-cold-start availability, use a paid always-on Web Service or keep the ministry hub running on the ministry PC.
+Render Free Web Services can spin down after 15 minutes without inbound traffic; waking may take
+about a minute. A scheduled health request can reduce cold starts during known service hours,
+but it cannot guarantee that a request runs on time or keep the service awake outside those
+periods. For dependable no-cold-start availability, use an always-on paid service.
 
-No code-side timer can solve this: once a Free service is asleep, its process cannot run a timer. The warm-up must come from an external scheduler or real inbound users.
+A timer inside the Node process cannot wake a sleeping Free service. The request must come from
+an external scheduler or a real visitor.
 
 ## Verify the target first
 
-Use this exact URL, with no fragment:
+Use this exact URL, with method **GET**:
 
 ```text
 https://kingdom-bible.onrender.com/health
 ```
 
-Configure **GET**, timezone **Africa/Lagos**, and expect HTTP 200 plus JSON like:
+Expected response: HTTP 200 and JSON containing only `status` and an ISO timestamp, for example:
 
 ```json
 {"status":"ok","timestamp":"2026-11-18T12:00:00.000Z"}
 ```
 
-The timestamp will differ on each request. Do not target the Vercel URL: its static rewrite can return the app shell for `/health`, which is not proof that the Node hub is running and does not wake the Render service.
+The timestamp changes per request. Do not use the Vercel URL as the Render health target: Vercel
+is the static reader and may return HTML for `/health`.
 
-There is an important deployment distinction in this repository: the PWA is static on Vercel, while `server.js` is documented as the LAN ministry hub. The browser calls `/api/*` on its own origin and the presenter builds phone URLs from LAN discovery. A ping can warm a Render service **if that Render service actually runs this Node server**, but it does not by itself connect the Vercel frontend to a separate Render API. That split would need explicit API-origin, CORS, and public-remote URL work. Confirm the live Render service is serving the JSON health response before relying on the schedule.
+A successful health ping only tests and warms the Render service. It does not configure a
+scheduler, prove that a scheduled job is saved, or by itself verify every Vercel-to-Render app
+route.
 
-## Four service-window jobs
+## Cron-job.org form labels
 
-In cron-job.org, create one enabled GET job per service window. Select **all months** and the specified weekday; leave **days of month** set to **all**. Select these hours and minutes:
+When configuring cron-job.org, use its visible labels as follows:
 
-| Job | Day of week (cron-job.org number) | Hours (Lagos time) | Minutes |
-| --- | --- | --- | --- |
-| Wednesday service | Wednesday (`3`) | `17, 18, 19` | `0, 10, 20, 30, 40, 50` |
-| Thursday morning | Thursday (`4`) | `7, 8, 9` | `0, 10, 20, 30, 40, 50` |
-| Sunday service | Sunday (`0`) | `8, 9, 10, 11` | `0, 10, 20, 30, 40, 50` |
+- **Title**: the job name, such as `Wednesday service warm-up`.
+- **URL**: the Render health URL above.
+- **Crontab expression**: the cron expression in the schedule section lower on the form.
+- Set the job timezone to **Africa/Lagos** and the method to **GET**.
 
-The provider's API uses `0=Sunday` through `6=Saturday`; `-1` means “all” for month, day-of-month, or weekday. In the dashboard, choose the equivalent “all/every” option for days of month and months.
+The weekly expressions below are a **suggested 10-minute example only**. Create separate jobs for
+each line so that a range does not accidentally continue past a service window. Leave the day of
+month and month unrestricted (`*`). Cron weekday values here use `0=Sunday`, `3=Wednesday`,
+`4=Thursday`, and `5=Friday`.
 
-### Pre-warm before each window
+| Suggested job | Crontab expression | Lagos-time runs |
+| --- | --- | --- |
+| Wednesday service | `*/10 18 * * 3` | Wednesday 18:00–18:50 |
+| Wednesday end check | `0 19 * * 3` | Wednesday 19:00 |
+| Before Wednesday | `50 17 * * 3` | Wednesday 17:50, optional pre-warm |
+| Thursday service | `*/10 8-9 * * 4` | Thursday 08:00–09:50 |
+| Thursday end check | `0 10 * * 4` | Thursday 10:00 |
+| Before Thursday | `50 7 * * 4` | Thursday 07:50, optional pre-warm |
+| Sunday service | `*/10 8-10 * * 0` | Sunday 08:00–10:50 |
+| Sunday late window | `0,10,20,30,40 11 * * 0` | Sunday 11:00–11:40 |
+| Sunday end check | `45 11 * * 0` | Sunday 11:45 |
+| Before Sunday | `50 7 * * 0` | Sunday 07:50, optional pre-warm |
 
-The first request at the service start can be the cold-start request. Add a separate short warm-up job for each weekly service, using the same weekday, all days of month, all months, the prior hour, and minutes `45, 55`:
+The end checks are at the stated window boundaries. The pre-warm jobs are earlier than the
+requested windows; keep them only if that extra warm-up is wanted. cron-job.org execution can be
+delayed, and a cold-start request may time out while Render wakes, so inspect each job's run
+history rather than assuming a green status.
 
-| Warm-up job | Day of week | Hour | Minutes |
-| --- | --- | --- | --- |
-| Before Wednesday | Wednesday (`3`) | `16` | `45, 55` |
-| Before Thursday morning | Thursday (`4`) | `6` | `45, 55` |
-| Before Sunday | Sunday (`0`) | `7` | `45, 55` |
+## Every third Friday: preserve the monthly rule
 
-That gives Render a request about 15 minutes before the window and another about five minutes before it. cron-job.org documents a 30-second request timeout and says execution can be delayed; Render says cold start takes about a minute. As a result, the first pre-warm request might be logged as a timeout while it triggers startup. Check the job history and make sure the later pre-warm and in-window requests return 200. A 5-minute interval during the service window gives more delay margin than 10 minutes, though it still cannot guarantee availability.
+Do **not** combine Friday with a restricted day-of-month range such as `15–21` and assume the
+result is the third Friday. cron-job.org's schedule predictor applies the standard OR behavior
+when both weekday and month-day are restricted. That can run on other Fridays and other dates.
 
-## Third-Friday vigil: correction to the supplied schedule
+For an exact third-Friday schedule in cron-job.org, create date-specific jobs for each month.
+For each month, determine its third Friday (`F`) and the following Saturday (`S`), then replace
+`F`, `S`, and `M` with the numeric day-of-month and month values. Leave weekday as `*` in these
+expressions so the restricted month-day is the only day selector:
 
-Do **not** combine `Friday` with day-of-month `15–21` in cron-job.org and assume that means only the third Friday. cron-job.org's open-source next-execution predictor treats two restricted day fields with the standard **OR** rule: it matches a selected weekday **or** a selected day-of-month. The supplied combination can therefore run on every Friday and on every date from the 15th through the 21st, not just the third Friday. The same issue affects the proposed Thursday warm-up using Thursday plus days `14–20`.
+| Job | Crontab expression template | Window covered |
+| --- | --- | --- |
+| Friday late start | `30,40,50 22 F M *` | Friday 22:30–22:50 |
+| Friday night | `0,10,20,30,40,50 23 F M *` | Friday 23:00–23:50 |
+| Saturday continuation | `0,10,20,30,40,50 0-2 S M *` | Saturday 00:00–02:50 |
+| Saturday end check | `0 3 S M *` | Saturday 03:00 |
 
-Two practical choices:
+This needs four date-specific jobs per month and must be refreshed for the next calendar year, or
+handled by a scheduler that natively supports “third Friday.” Do not replace it with every Friday.
+An optional pre-warm can be added at 22:20 on that same third Friday (`20 22 F M *`); it is
+outside the requested 22:30–03:00 window and is not configured by this release.
 
-1. **Simplest:** run the vigil window every Friday. Set weekday to Friday (`5`), day-of-month to all, hours `0, 1, 2`, minutes `0, 10, 20, 30, 40, 50`. Add a Thursday warm-up every week at hour `23`, minutes `45, 55` (weekday Thursday `4`, day-of-month all). This is extra warm time on non-vigil Fridays but remains a small, scheduled workload.
-2. **Exact third Friday:** create one job per month. For each job, set exactly one month and that month's third-Friday day-of-month; set weekday to all. Use hours `0, 1, 2` and the 10-minute list above. For exact pre-warm, create a separate monthly job for the preceding Thursday's day-of-month, with weekday all, hour `23`, and minutes `45, 55`. Update the date-specific jobs when preparing the next year's calendar. Do not put both a restricted weekday and restricted month-day in the same cron-job.org job.
+## Before enabling
 
-## Expected cost and reliability
+1. Confirm the GET `/health` URL returns the expected JSON from Render.
+2. Enter the service windows and timezone shown above, adjusting the example cadence if desired.
+3. Use cron-job.org's next-run preview to check every expression, especially the monthly
+   Friday/Saturday pairs.
+4. Enable only after reviewing the preview; then inspect execution history after each service.
 
-With the three weekly windows plus the pre-warms, the service is active for roughly 48 hours/month. The exact monthly vigil adds about 3–4 hours, for around **51 hours/month** before other usage; warming every Friday instead is roughly **62 hours/month**. These are estimates based on the requested hours and Render's 15-minute idle interval, and assume the service is not kept active by other traffic. They are well below 750 hours if this is the only Free Web Service consuming the workspace pool. A 24/7 ping would use about 720 hours in a 30-day month and almost the entire allowance.
+These are best-effort warm-ups, not an uptime SLA. For service-critical availability, use an
+always-on Render plan rather than relying on periodic pings.
 
-Use cron-job.org's next-run preview before enabling a schedule, then inspect its execution history after each service. The 10-minute cadence leaves only five minutes of slack against Render's 15-minute idle threshold, so scheduler delays can still cause a sleep. Treat this as a way to reduce cold starts during known church hours, not as an uptime SLA.
-
-## Sources
+## References
 
 - [Render Free instance limits](https://render.com/docs/free)
 - [Render uptime best practices](https://render.com/docs/uptime-best-practices)

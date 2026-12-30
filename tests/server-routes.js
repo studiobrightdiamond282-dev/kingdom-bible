@@ -69,6 +69,9 @@ async function readSseEvent(reader,eventName,timeoutMs=4000){
   const port=await freePort(),{child,base}=await startServer(port);
   try{
     console.log('\n--- public health endpoint ---');
+    const beforeProbe=await readJson(await fetch(base+'/api/network'));
+    assert.equal(beforeProbe.sessionActive,false);
+    assert.equal(beforeProbe.listeners,0);
     const get=await fetch(base+'/health');
     const getBody=await readJson(get);
     assert.equal(get.status,200);
@@ -85,10 +88,14 @@ async function readSseEvent(reader,eventName,timeoutMs=4000){
     assert(Number(head.headers.get('content-length'))>0,'HEAD should report the JSON representation length');
     console.log('  PASS HEAD returns 200 with JSON headers and no body');
 
-    const initial=await readJson(await fetch(base+'/api/state'));
-    assert.equal(initial.session.active,false);
-    assert.equal(initial.session.listeners,0);
-    assert.equal(Object.hasOwn(initial,'presentationHistory'),false,'public state must not expose the code-protected session history');
+    const afterProbe=await readJson(await fetch(base+'/api/network'));
+    assert.equal(afterProbe.sessionActive,false);
+    assert.equal(afterProbe.listeners,0);
+    assert.equal(afterProbe.sessionActive,beforeProbe.sessionActive,'health probes must not start a session');
+    assert.equal(afterProbe.listeners,beforeProbe.listeners,'health probes must not add stream listeners');
+    const publicState=await fetch(base+'/api/state');
+    assert.equal(publicState.status,401,'live presentation state must still require its service code');
+    assert.equal(Object.hasOwn(await readJson(publicState),'presentationHistory'),false,'public routes must not expose the code-protected session history');
     console.log('  PASS GET/HEAD health probes do not start a session or add listeners');
 
     console.log('\n--- mobile presentation history ---');
@@ -138,15 +145,22 @@ async function readSseEvent(reader,eventName,timeoutMs=4000){
     status=await readJson(await post(base,'/api/session/status',{code}));
     assert.equal(status.presentationHistory.length,beforeBlank,'blanking must not add a history entry');
     assert.equal(Object.hasOwn(await readJson(await fetch(base+'/api/state')),'presentationHistory'),false);
-    console.log('  PASS authenticated session status returns deduplicated recent verses, while public state does not');
+    for(let verse=19;verse<=30;verse++)await present(`John 3:${verse}`);
+    status=await readJson(await post(base,'/api/session/status',{code}));
+    assert.equal(status.presentationHistory.length,12,'hub history must retain no more than 12 distinct passages');
+    assert.equal(status.presentationHistory[0].ref,'John 3:30');
+    assert.equal(status.presentationHistory[11].ref,'John 3:19');
+    console.log('  PASS authenticated session status returns deduplicated recent verses, caps history at 12, while public state does not');
 
     const remoteHtml=fs.readFileSync(path.join(root,'public/remote.html'),'utf8');
     const remoteJs=fs.readFileSync(path.join(root,'public/remote.js'),'utf8');
     const appJs=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
     assert(remoteHtml.includes('id="recentHistory"'));
+    assert(remoteJs.includes('const HISTORY_LIMIT=12')&&remoteJs.includes('mergeHistory'));
     assert(remoteJs.includes("localStorage.setItem(HISTORY_KEY")&&remoteJs.includes("addEventListener('history'"));
     assert(remoteJs.includes('data-history-index')&&remoteJs.includes('send()'));
-    assert(appJs.includes('Presentation history')&&appJs.includes('data-presentation-history'));
+    assert(remoteHtml.includes('RECENT SCRIPTURES')&&remoteJs.includes('escapeHtml(item.ref)'));
+    assert(appJs.includes('renderPresentationHistory')&&appJs.includes('data-presentation-history'));
     console.log('  PASS mobile remote saves recent verses locally and can resend a selected passage');
   }finally{
     child.kill('SIGTERM');
