@@ -5,13 +5,21 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
 <meta name="theme-color" content="#07142f" />
 <meta name="description" content="KINGDOM BIBLE ministry remote control." />
+<link rel="icon" href="/favicon.png" data-seasonal-favicon />
 <title>Ministry Remote · KINGDOM BIBLE</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
+  <link rel="icon" href="/icons/icon-48.png" sizes="48x48" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="mask-icon" href="/favicon.svg" color="#07142f" />
+  <meta name="apple-mobile-web-app-title" content="KB Remote" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="remote-body">
 <header class="remote-top">
-  <img src="/assets/logo.png" alt="" />
+  <img src="/assets/logo.png" alt="" data-seasonal-logo />
   <div><strong>KINGDOM</strong><small>MINISTRY REMOTE</small></div>
+  <span id="seasonalChip" class="seasonal-ribbon" hidden aria-live="polite"></span>
   <span id="linkDot" class="remote-dot" title="connection"></span>
 </header>
 
@@ -20,7 +28,7 @@
   <!-- pairing -->
   <section id="pairPane" class="remote-card">
     <h1>Join the service</h1>
-    <p class="remote-sub">Enter the 6-character code shown on the presenter screen.</p>
+    <p class="remote-sub">Enter the 4–6 character service code, or scan the presenter’s QR link to fill it automatically.</p>
     <input id="codeInput" class="remote-input code" inputmode="text" autocapitalize="characters"
            autocomplete="off" spellcheck="false" maxlength="6" placeholder="ABC123" />
     <button id="pairBtn" class="remote-btn primary">Connect</button>
@@ -36,6 +44,21 @@
       <cite id="nowRef"></cite>
     </div>
 
+    <section id="recentHistoryCard" class="remote-card" aria-labelledby="recentHistoryHeading">
+      <div class="remote-history-head">
+        <div>
+          <div class="rn-label" id="recentHistoryHeading">RECENT SCRIPTURES</div>
+          <p>Saved on this phone · tap one to display it again.</p>
+        </div>
+        <button id="clearRecentHistory" class="remote-history-clear" type="button" title="Clear recent Scripture history on this phone" aria-label="Clear recent Scripture history on this phone">
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+      <div id="recentHistory" class="remote-history" aria-live="polite">
+        <p class="remote-history-empty">No recently presented verses yet.</p>
+      </div>
+    </section>
+
     <div class="remote-card">
       <label class="rn-label" for="refInput">SEND A VERSE</label>
       <div class="rn-row">
@@ -44,10 +67,14 @@
         <button id="sendBtn" class="remote-btn primary square">Send</button>
       </div>
       <div class="rn-suggest" id="suggest"></div>
-      <div class="rn-row seg" id="trSeg">
-        <button data-tr="kjv" class="on">KJV</button>
-        <button data-tr="asv">ASV</button>
-        <button data-tr="web">WEB</button>
+      <div class="rn-row seg" id="trSeg" aria-label="Bible translation">
+        <button data-tr="kjv" class="on" title="King James Version">KJV</button>
+        <button data-tr="asv" title="American Standard Version">ASV</button>
+        <button data-tr="web" title="World English Bible">WEB</button>
+        <button data-tr="bsb" title="Berean Standard Bible">BSB</button>
+        <button data-tr="dby" title="Darby Bible">DBY</button>
+        <button data-tr="ylt" title="Young's Literal Translation">YLT</button>
+        <button data-tr="gnv" title="Geneva Bible">GNV</button>
       </div>
       <p class="remote-msg" id="sendMsg" role="status"></p>
     </div>
@@ -55,7 +82,7 @@
     <div class="remote-card">
       <div class="rn-grid">
         <button class="remote-btn ghost" data-act="prev">◀ Back</button>
-        <button class="remote-btn ghost" data-act="blank">Blank</button>
+        <button class="remote-btn ghost" data-act="blank" aria-label="Blank the audience screen" aria-pressed="false">Blank screen</button>
         <button class="remote-btn ghost" data-act="next">Next ▶</button>
       </div>
     </div>
@@ -75,6 +102,7 @@
   </section>
 </main>
 <div id="toast" class="remote-toast" role="status" aria-live="polite"></div>
+<script src="/seasonal.js"></script>
 <script src="/remote.js"></script>
 </body>
 </html>
