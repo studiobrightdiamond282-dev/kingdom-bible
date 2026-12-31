@@ -7,7 +7,7 @@ const today=()=>new Date().toISOString().slice(0,10);
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
 const DEFAULT={profile:{name:'Stanley',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:''}};
-let state=loadState(),books=[],bookCache=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,deferredInstall=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''};
+let state=loadState(),books=[],bookCache=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,deferredInstall=null,searchWorker=null,verseStepQueue=Promise.resolve(),searchState={query:'',results:[],total:0,status:''};
 function loadState(){try{return deepMerge(structuredClone(DEFAULT),JSON.parse(localStorage.getItem(LS)||'{}'))}catch{return structuredClone(DEFAULT)}}
 function deepMerge(a,b){for(const k in b){if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k]))deepMerge(a[k],b[k]);else a[k]=b[k]}return a}
 function save(){localStorage.setItem(LS,JSON.stringify(state)); updateProfileBits()}
@@ -31,15 +31,65 @@ function renderNav(){
   const mob=NAV.filter(n=>['home','bible','search','prayer','profile'].includes(n[0]));
   $('#mobileNav').innerHTML=mob.map(n=>`<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
 }
+function isShortcutTypingTarget(target){
+  for(let el=target;el;el=el.parentElement){
+    const tag=String(el.tagName||'').toLowerCase();
+    if(tag==='input'||tag==='textarea'||tag==='select')return true;
+    const editableAttr=typeof el.getAttribute==='function'?el.getAttribute('contenteditable'):null;
+    const role=typeof el.getAttribute==='function'?el.getAttribute('role'):null;
+    if(el.isContentEditable===true||(editableAttr!==null&&String(editableAttr).toLowerCase()!=='false')||role==='textbox')return true;
+  }
+  return false;
+}
+function scrollByShortcut(direction){
+  const modal=$('#modalRoot .modal'),target=modal?.querySelector('.command-results')||modal;
+  const distance=Math.max(160,Math.round((target?.clientHeight||window.innerHeight||600)*.75))*direction;
+  if(target){
+    if(typeof target.scrollBy==='function'){
+      try{target.scrollBy({top:distance,behavior:'smooth'});return}catch{}
+    }
+    target.scrollTop=Math.max(0,(Number(target.scrollTop)||0)+distance);
+    return;
+  }
+  if(typeof window.scrollBy==='function'){
+    try{window.scrollBy({top:distance,behavior:'smooth'});return}catch{}
+    window.scrollBy(0,distance);return;
+  }
+  const scroller=document.scrollingElement||document.documentElement;
+  scroller.scrollTop=Math.max(0,(Number(scroller.scrollTop)||0)+distance);
+}
+function handleKeyboardShortcut(e){
+  if(!e||e.defaultPrevented||isShortcutTypingTarget(e.target)||document.body?.classList?.contains('presentation-body'))return;
+  const key=String(e.key||'');
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&key.toLowerCase()==='k'){
+    e.preventDefault();openCommand();return;
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  const modalOpen=!!$('#modalRoot .modal');
+  if(modalOpen){
+    if(key==='ArrowUp'||key==='ArrowDown'){e.preventDefault();scrollByShortcut(key==='ArrowUp'?-1:1)}
+    return;
+  }
+  if(key==='ArrowRight'||key==='ArrowLeft'){
+    e.preventDefault();queueVerseStep(key==='ArrowRight'?1:-1);return;
+  }
+  if(key==='ArrowUp'||key==='ArrowDown'){
+    e.preventDefault();scrollByShortcut(key==='ArrowUp'?-1:1);return;
+  }
+  const shortcut=key.toLowerCase();
+  if(shortcut==='b'){e.preventDefault();navigate('bible')}
+  else if(shortcut==='s'){e.preventDefault();navigate('search')}
+  else if(shortcut==='p'){e.preventDefault();navigate('ministry')}
+}
 function bindGlobal(){
   document.addEventListener('click',e=>{const r=e.target.closest('[data-route]');if(r){e.preventDefault();navigate(r.dataset.route)}const c=e.target.closest('[data-close]');if(c)closeModal()});
   $('#commandBtn').onclick=openCommand;$('#quickBtn').onclick=openQuick;$('#themeBtn').onclick=cycleTheme;
-  $('#notifBtn').onclick=()=>toast('No new notifications');
+  $('#notifBtn').onclick=()=>toast('No new notifications');$('#shortcutsBtn').onclick=openShortcutsGuide;
   window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)||'home',false));
-  window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommand()}if(!/input|textarea|select/i.test(e.target.tagName)&&!e.ctrlKey&&!e.metaKey){if(e.key.toLowerCase()==='b')navigate('bible');if(e.key.toLowerCase()==='s')navigate('search');if(e.key.toLowerCase()==='p')navigate('ministry')}});
+  window.addEventListener('keydown',handleKeyboardShortcut);
 }
-function navigate(to,push=true){route=to.split('/')[0]||'home';if(push)history.pushState(null,'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();renderRoute(to);scrollTo(0,0)}
-function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
+function navigate(to,push=true){route=to.split('/')[0]||'home';if(push)history.pushState(null,'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();const render=renderRoute(to);scrollTo(0,0);return render}
+function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};return Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
 async function loadBook(tr,bi){const key=tr+':'+bi;if(bookCache.has(key))return bookCache.get(key);const d=await (await fetch(`/data/bibles/${tr}/${bi}.json`)).json();bookCache.set(key,d);return d}
 async function getVerse(ref,tr=state.reader.translation){const p=parseRef(ref);if(!p)return null;const v=p.verse||1;const d=await loadBook(tr,p.book);return {...p,verse:v,text:d.chapters[p.chapter-1]?.[v-1],translation:tr,ref:`${books[p.book].name} ${p.chapter}:${v}`}}
 /* One parser for everything the user can type or say. bible-ref.js understands
@@ -78,6 +128,20 @@ function streak(){let n=0,d=new Date();for(;;){const k=d.toISOString().slice(0,1
 function toast(msg,type=''){const x=document.createElement('div');x.className='toast '+type;x.textContent=msg;$('#toastRoot').append(x);setTimeout(()=>x.remove(),3100)}
 function modal(html,cls=''){$('#modalRoot').innerHTML=`<div class="modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`;setTimeout(()=>$('.modal input,.modal textarea')?.focus(),20);$('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))closeModal()}}
 function closeModal(){$('#modalRoot').innerHTML=''}
+function openShortcutsGuide(){
+  modal(`<div class="modal-head"><div><div class="eyebrow">QUICK REFERENCE</div><h2>Keyboard shortcuts</h2><p>Navigate Scripture and move around the page without reaching for the mouse.</p></div><button class="close-btn" data-close aria-label="Close keyboard shortcuts guide">×</button></div>
+    <ul class="shortcut-list">
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>→</kbd></span><span><strong>Next verse</strong> · opens the reader and crosses chapter/book boundaries</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>←</kbd></span><span><strong>Previous verse</strong> · opens the reader and crosses chapter/book boundaries</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>↑</kbd></span><span><strong>Scroll up</strong> · moves about three quarters of a screen</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>↓</kbd></span><span><strong>Scroll down</strong> · moves about three quarters of a screen</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>Ctrl</kbd><span>or</span><kbd>⌘</kbd><span>+</span><kbd>K</kbd></span><span><strong>Command search</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>B</kbd></span><span><strong>Open Bible reader</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>S</kbd></span><span><strong>Open Search</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>P</kbd></span><span><strong>Open Ministry Mode</strong></span></li>
+    </ul>
+    <div class="notice shortcuts-note">Input, text area, and select fields keep their normal keys. In a dialog, Up/Down scrolls its contents; Left/Right verse navigation and B/S/P wait until the dialog closes. Ctrl/Cmd+K still opens command search outside editable fields.</div>`,'shortcuts-modal');
+}
 function setTitle(t,e='KINGDOM BIBLE'){$('#pageTitle').textContent=t;$('#pageEyebrow').textContent=e}
 function chapterOptions(bi,selected){return Array.from({length:books[bi].chapters},(_,i)=>`<option value="${i+1}" ${i+1===selected?'selected':''}>Chapter ${i+1}</option>`).join('')}
 function translationOptions(sel){return Object.entries(TR).map(([k,v])=>`<option value="${k}" ${k===sel?'selected':''}>${v}</option>`).join('')}
@@ -114,6 +178,61 @@ function bookRow(b,i,sel){return `<button class="book-row ${i===sel?'active':''}
 function verseHTML(text,v,r){const ref=`${books[r.book].name} ${r.chapter}:${v}`,hl=state.highlights[ref]?.color||'';return `<span class="verse ${hl?'hl-'+hl:''}" data-v="${v}" id="v${v}"><sup class="verse-num">${v}</sup>${text?esc(text):'<em style="color:var(--muted);font-family:var(--ui);font-size:.68em">Verse not included in this edition.</em>'}</span>`}
 function changeReader(book,chapter){state.reader.book=book;state.reader.chapter=chapter;state.reader.lastVerse=1;save();renderBible();scrollTo(0,0)}
 async function stepChapter(d){let {book,chapter}=state.reader;chapter+=d;if(chapter<1){if(book===0)return;book--;chapter=books[book].chapters}else if(chapter>books[book].chapters){if(book===65)return;book++;chapter=1}changeReader(book,chapter)}
+function readerVerseAtViewport(){
+  if(route==='bible'){
+    const viewport=window.innerHeight||document.documentElement.clientHeight||600;
+    const anchor=Math.min(Math.max(80,viewport*.16),viewport*.45);
+    const visible=$$('.verse').find(el=>{
+      if(typeof el.getBoundingClientRect!=='function')return false;
+      const rect=el.getBoundingClientRect();return rect.bottom>anchor&&rect.top<viewport;
+    });
+    const current=Number(visible?.dataset.v);
+    if(Number.isInteger(current)&&current>0)return current;
+  }
+  const selected=Number($('.verse.selected')?.dataset.v);
+  return selected>0?selected:(Number(state.reader.lastVerse)||1);
+}
+function focusReaderVerse(verse){
+  const el=$(`#v${verse}`);if(!el)return false;
+  $$('.verse.selected').forEach(x=>x.classList.remove('selected'));
+  el.classList.add('selected');
+  if(typeof el.scrollIntoView==='function')el.scrollIntoView({behavior:'smooth',block:'center'});
+  return true;
+}
+async function stepVerse(direction){
+  if(!books.length||!direction)return false;
+  const current=state.reader,translation=current.translation||'kjv';
+  let book=clamp(Number(current.book)||0,0,books.length-1);
+  let chapter=clamp(Number(current.chapter)||1,1,books[book].chapters);
+  let data=await loadBook(translation,book);
+  if(!Array.isArray(data?.chapters))return false;
+  let verses=data.chapters[chapter-1]||[];
+  if(!verses.length)return false;
+  let verse=clamp(route==='bible'?readerVerseAtViewport():(Number(current.lastVerse)||1),1,verses.length);
+  if(direction>0){
+    if(verse<verses.length)verse++;
+    else if(chapter<data.chapters.length){chapter++;verse=1}
+    else if(book<books.length-1){book++;chapter=1;data=await loadBook(translation,book);verse=1}
+    else{toast('You are at the last verse in the Bible');return false}
+  }else{
+    if(verse>1)verse--;
+    else if(chapter>1){chapter--;data=await loadBook(translation,book);verse=data.chapters[chapter-1]?.length||1}
+    else if(book>0){book--;data=await loadBook(translation,book);chapter=data.chapters.length;verse=data.chapters[chapter-1]?.length||1}
+    else{toast('You are at the first verse in the Bible');return false}
+  }
+  const chapterChanged=book!==current.book||chapter!==current.chapter;
+  state.reader={...current,book,chapter,lastVerse:verse};save();
+  if(route!=='bible')await navigate('bible');
+  else if(chapterChanged)await renderBible();
+  focusReaderVerse(verse);
+  return true;
+}
+function queueVerseStep(direction){
+  verseStepQueue=verseStepQueue.then(()=>stepVerse(direction)).catch(error=>{
+    console.error('Keyboard verse navigation failed:',error);toast('Could not load that Bible verse','error');
+  });
+  return verseStepQueue;
+}
 async function openReference(ref){const p=parseRef(ref);if(!p){toast('Reference not recognized — try “John 3:16”','error');return}const vv=p.verse||1;state.reader.book=p.book;state.reader.chapter=p.chapter;state.reader.lastVerse=vv;save();navigate('bible');setTimeout(()=>{$(`#v${vv}`)?.scrollIntoView({behavior:'smooth',block:'center'});$(`#v${vv}`)?.classList.add('selected')},350)}
 function openVerse(v,text){const r=state.reader,ref=`${books[r.book].name} ${r.chapter}:${v}`;selectedVerse={ref,text,book:r.book,chapter:r.chapter,verse:v,translation:r.translation};state.reader.lastVerse=v;save();modal(`<div class="verse-sheet"><div class="modal-head"><div><div class="eyebrow">${TR[r.translation]} · SELECTED VERSE</div><h2>${esc(ref)}</h2></div><button class="close-btn" data-close>×</button></div><div class="selected-passage">“${esc(text)}”<cite>${esc(ref)} · ${TR[r.translation]}</cite></div><div class="action-grid"><button class="action-btn" data-vact="bookmark"><span>♡</span>${state.bookmarks[ref]?'Unsave':'Save'}</button><button class="action-btn" data-vact="highlight"><span>▰</span>Highlight</button><button class="action-btn" data-vact="note"><span>✎</span>Note</button><button class="action-btn" data-vact="copy"><span>▣</span>Copy</button><button class="action-btn" data-vact="share"><span>↗</span>Share</button><button class="action-btn" data-vact="compare"><span>◫</span>Compare</button><button class="action-btn" data-vact="xref"><span>⌁</span>Cross refs</button><button class="action-btn" data-vact="ai"><span>✦</span>Study</button><button class="action-btn" data-vact="prayer"><span>♧</span>Prayer</button><button class="action-btn" data-vact="memory"><span>◇</span>Memorize</button><button class="action-btn" data-vact="present"><span>▣</span>Present</button><button class="action-btn" data-vact="collection"><span>⊕</span>Collection</button></div></div>`,'verse-modal');$$('[data-vact]').forEach(b=>b.onclick=()=>verseAction(b.dataset.vact))}
 async function verseAction(a){const v=selectedVerse;if(a==='bookmark'){if(state.bookmarks[v.ref])delete state.bookmarks[v.ref];else state.bookmarks[v.ref]={text:v.text,date:today(),folder:'Favorite Scriptures'};save();closeModal();toast(state.bookmarks[v.ref]?'Verse saved':'Bookmark removed','success')}

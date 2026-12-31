@@ -244,10 +244,17 @@ paired phone plus any vMix input that is mid-service.
 
 ## Keyboard shortcuts
 
-- `Ctrl/Cmd + K` — command search
-- `B` — Bible
+Open the keyboard icon in the top bar for the in-app shortcuts guide.
+
+- `→` — Next verse (opens the reader if needed and crosses chapter/book boundaries)
+- `←` — Previous verse (opens the reader if needed and crosses chapter/book boundaries)
+- `↑` / `↓` — Scroll up/down by about three quarters of a screen; these scroll the open dialog when a dialog is active
+- `Ctrl/Cmd + K` — Command search
+- `B` — Bible reader
 - `S` — Search
 - `P` — Ministry presentation
+
+Keyboard shortcuts pause while an input, text area, or select field is focused. Verse navigation and B/S/P do not run while a dialog is open.
 
 ## Version
 
