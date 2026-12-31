@@ -4,6 +4,10 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.3
+
+- **Quick-clear phone remote history.** Tap the X beside Recent Scriptures to clear and collapse the history card on this phone. It does not clear the Bible reader's search history or another phone's list; new presentations appear again.
+
 ## New in v1.4.2
 
 - **Public Render health contract.** `GET` and `HEAD /health` return HTTP 200 without authentication or side effects; GET contains only `status` and an ISO timestamp. The exact Render URL and best-effort, not-configured warm-up guidance are documented below.
@@ -555,7 +559,7 @@ paired phone plus any vMix input that is mid-service.
 
 ## Version
 
-KINGDOM BIBLE v1.4.2 — `package.json`, `server.js`, `public/app.js`, the OpenAPI document and
+KINGDOM BIBLE v1.4.3 — `package.json`, `server.js`, `public/app.js`, the OpenAPI document and
 service-worker cache version are kept in sync, and a smoke test fails the build if they drift.
 
 ## Duplicate-folder cleanup (one-time, on the ministry PC)
