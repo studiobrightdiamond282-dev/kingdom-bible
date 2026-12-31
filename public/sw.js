@@ -1,6 +1,6 @@
 /* Keep the app release in the cache key and bump the fix suffix when shipped
    front-end changes must invalidate an already-installed offline shell. */
-const VERSION='kingdom-bible-v1.4.3-blank-screen';
+const VERSION='kingdom-bible-v1.4.4-stable-service-code';
 const SHELL=[
   '/', '/index.html','/runtime-config.js','/vendor/supabase.js','/cloud-sync.js','/theme-init.js','/styles.css','/demo-tour.css','/demo-tour.js','/app.js','/devotionals.js','/reading-plans.js','/auth-fix.js','/profile-fix.js','/email-preferences.js','/reader-fix.js','/study-fix.js','/audit-fix.js','/premium.js','/qr.js','/hub-probe.js','/analytics.js','/privacy-analytics.js','/bible-ref.js','/voice.js','/seasonal.js','/quiz-engine.js','/quiz-bank.js','/pwa-install.js','/remote.js','/remote.html','/admin.html','/privacy.html','/refund.html','/status.html','/status.js',
   '/search-worker.js','/offline.html','/manifest.json','/manifest-christmas.json','/manifest-2027.json','/favicon.svg','/favicon.png','/favicon-christmas.png','/favicon-2027.png',
