@@ -54,8 +54,8 @@ assert.equal(timerContext.formatServiceTimer((27*3600+3*60+4)*1000),'27:03:04','
   assert.equal(timerCalls[2].payload.elapsedMs,0,'the hub receives the reset state');
   assert(saved>=3,'start, pause, and reset persist locally');
 
-  const blankStart=app.indexOf('async function toggleMinistryBlank(){'),blankEnd=app.indexOf('\n/* resolve + present a parsed reference',blankStart);
-  assert(blankStart>=0&&blankEnd>blankStart,'the ministry blank control is defined');
+  const blankStart=app.indexOf('async function setMinistryBlank(blank){'),blankEnd=app.indexOf('\n/* resolve + present a parsed reference',blankStart);
+  assert(blankStart>=0&&blankEnd>blankStart,'the ministry blank/show control is defined');
   const blankSource=app.slice(blankStart,blankEnd);
   const elements={
     '#controlPreview':{classList:{toggle(name,on){this[name]=on}},innerHTML:''},
@@ -67,7 +67,7 @@ assert.equal(timerContext.formatServiceTimer((27*3600+3*60+4)*1000),'27:03:04','
     sessionCode:null,hubState:'offline',hub:()=>({isLive:()=>false}),
     state:{ministry:{church:'Test Chapel',blank:false,current:{ref:'John 3:16',text:'For God so loved the world.',translation:'kjv'}}},
     TR:{kjv:'KJV'},esc:value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])),
-    $:selector=>elements[selector]||null,
+    $:selector=>elements[selector]||null,refreshStageMonitor:()=>{},formatServiceTimer:()=> '00:00:00',serviceTimerElapsed:()=>0,
     sendPresentation:async payload=>{blankCalls.push(payload);blankContext.state.ministry.blank=!!payload.blank;blankContext.state.ministry.current=payload;return{ok:true}},
     toast:(...args)=>blankToasts.push(args),
   };
@@ -91,5 +91,8 @@ assert.equal(timerContext.formatServiceTimer((27*3600+3*60+4)*1000),'27:03:04','
 
   const ministryMarkup=(app.match(/id="minBlank" aria-pressed=/)||[]).length>0;
   assert(ministryMarkup,'the live Ministry blank button renders its accessible state');
-  console.log('✓ Ministry blank toggle and persisted start/pause/reset timer stay in sync with mocked hub state');
+  assert(app.includes('LIVE STAGE · CONFIDENCE MONITOR')&&app.includes('stageMonitorUpcoming')&&app.includes('stageMonitorTheme')&&app.includes('stageServiceTimer'),'the presenter has a live confidence monitor with current verse, upcoming references, theme, and timer');
+  assert(app.includes('id="lyricsFeedText"')&&app.includes('kingdom-lyrics-feed')&&app.includes('The Scripture audience display was not changed'),'lyrics and announcements publish through a separate browser-source feed');
+  assert(app.includes('if(!p){')&&app.includes('Find related verses')&&app.includes('Present this verse')&&app.includes('No passage will be presented automatically'),'related verse suggestions require a user request and a separate explicit presentation click');
+  console.log('✓ Ministry blank/show, stage monitor, independent feed, verified suggestion consent, and persisted timer controls');
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1});

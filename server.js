@@ -1059,18 +1059,19 @@ async function askAi(question,context){
    let cached reads bypass quota — instead cached reads are free but the request
    still requires a signed-in account, so anonymous scraping cannot farm audio. */
 const TTS_SAMPLE_RATE=24000,TTS_MAX_CHARS=900,TTS_BODY_LIMIT=8192;
+const TTS_VOICES=['Aoede','Charon','Fenrir','Kore','Leda','Orus','Puck','Zephyr'];
 function ttsAllowance(u){const e=entitlementOf(u);if(e.status==='admin')return 100000;if(e.status==='expired')return 0;if(e.status==='trial')return 20;const p=currentPlanFor(u);if(!p)return 0;return{silver:60,gold:200,premium:600,unlimited:2000}[p.id]||0}
 function ttsDir(){return process.env.PREMIUM_STORE_PATH?path.join(path.dirname(PREMIUM_CONFIG.storePath),'tts-cache'):PREMIUM_CONFIG.ttsCacheDir}
-function ttsPathFor(text){return path.join(ttsDir(),crypto.createHash('sha256').update(PREMIUM_CONFIG.ttsModel+'|'+PREMIUM_CONFIG.ttsVoice+'|'+text).digest('hex')+'.wav')}
+function ttsPathFor(text,voice=PREMIUM_CONFIG.ttsVoice){return path.join(ttsDir(),crypto.createHash('sha256').update(PREMIUM_CONFIG.ttsModel+'|'+voice+'|'+text).digest('hex')+'.wav')}
 function chunkForTts(text){const parts=String(text||'').split(/(?<=[.!?])\s+/).map(s=>s.trim()).filter(Boolean);const out=[];let cur='';for(const s of parts){if((cur+' '+s).trim().length>TTS_MAX_CHARS){if(cur)out.push(cur);cur=s}else cur=(cur+' '+s).trim()}if(cur)out.push(cur);return out.slice(0,12)}
 function pcmToWav(pcm){const n=pcm.length,head=Buffer.alloc(44);head.write('RIFF',0);head.writeUInt32LE(36+n,4);head.write('WAVE',8);head.write('fmt ',12);head.writeUInt32LE(16,16);head.writeUInt16LE(1,20);head.writeUInt16LE(1,22);head.writeUInt32LE(TTS_SAMPLE_RATE,24);head.writeUInt32LE(TTS_SAMPLE_RATE*2,28);head.writeUInt16LE(2,32);head.writeUInt16LE(16,34);head.write('data',36);head.writeUInt32LE(n,40);return Buffer.concat([head,pcm])}
 /* Gemini TTS is a billed call, so the test suite must never reach it: when the
    key is exactly TEST_KEY the route serves wrapped silence instead. Any other
    value (including empty) follows the production path and its guards. */
-async function geminiTts(text){
+async function geminiTts(text,voice=PREMIUM_CONFIG.ttsVoice){
   if(PREMIUM_CONFIG.ttsApiKey==='TEST_KEY')return pcmToWav(Buffer.alloc(TTS_SAMPLE_RATE*2));
   const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(PREMIUM_CONFIG.ttsModel)+':generateContent?key='+encodeURIComponent(PREMIUM_CONFIG.ttsApiKey);
-  const payload=JSON.stringify({contents:[{parts:[{text:'Read aloud clearly and naturally, at a calm measured pace: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:PREMIUM_CONFIG.ttsVoice}}}}});
+  const payload=JSON.stringify({contents:[{parts:[{text:'Read aloud clearly and naturally, at a calm measured pace: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}});
   let status=0,why='';
   for(let attempt=0;attempt<2;attempt++){
     if(attempt)await new Promise(s=>setTimeout(s,900));
@@ -1360,14 +1361,17 @@ const server=http.createServer(async(req,res)=>{
       if(!PREMIUM_CONFIG.ttsApiKey)return json(res,503,{ok:false,error:'Studio voice is not configured on the server'});
       const b=await body(req,TTS_BODY_LIMIT),text=String(b.text||'').trim().slice(0,4000);
       if(!text)return json(res,400,{ok:false,error:'Send the text to be read aloud'});
+      const requestedVoice=b.voice==null||b.voice===''?PREMIUM_CONFIG.ttsVoice:String(b.voice).trim();
+      if(b.voice!=null&&b.voice!==''&&!TTS_VOICES.includes(requestedVoice))return json(res,400,{ok:false,error:'Choose one of the supported Studio voices'});
+      const voice=requestedVoice;
       const chunks=chunkForTts(text);if(!chunks.length)return json(res,400,{ok:false,error:'Send the text to be read aloud'});
       try{
         const dir=ttsDir();if(!fs.existsSync(dir))fs.mkdirSync(dir,{recursive:true});
         let generated=0;const wavs=[];
         for(const c of chunks){
-          const f=ttsPathFor(c);let wav;
+          const f=ttsPathFor(c,voice);let wav;
           if(fs.existsSync(f))wav=fs.readFileSync(f);
-          else{wav=await geminiTts(c);fs.writeFileSync(f,wav);generated++}
+          else{wav=await geminiTts(c,voice);fs.writeFileSync(f,wav);generated++}
           wavs.push(wav);
         }
         /* Only freshly generated chunks are charged; a cache hit costs nothing.
@@ -1735,7 +1739,7 @@ const server=http.createServer(async(req,res)=>{
       else f=path.join(ROOT,path.normalize(p).replace(/^(\.\.[\\/])+/,''));
       if(f.startsWith(ROOT)&&fs.existsSync(f)&&fs.statSync(f).isFile()){
         const ext=path.extname(f),st=fs.statSync(f);
-        const live=/^\/present(\/|$)/.test(p)||/^\/remote(\/|$)/.test(p);
+        const live=/^\/present(\/|$)/.test(p)||/^\/remote(\/|$)/.test(p)||/^\/feed\.html(?:\/|$)/.test(p);
         const noStore=/\.html$/i.test(ext)||live||p==='/admin.js';
         res.statusCode=200;
         /* only the capture surfaces may be framed (vMix/OBS browser inputs);

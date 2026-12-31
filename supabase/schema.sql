@@ -60,6 +60,7 @@ create table if not exists public.user_workspaces (
   presentation_history jsonb not null default '[]'::jsonb check (jsonb_typeof(presentation_history) = 'array'),
   study_history jsonb not null default '[]'::jsonb check (jsonb_typeof(study_history) = 'array'),
   last_reader jsonb not null default '{}'::jsonb check (jsonb_typeof(last_reader) = 'object'),
+  audio_preferences jsonb not null default '{}'::jsonb check (jsonb_typeof(audio_preferences) = 'object'),
   updated_at timestamptz not null default now()
 );
 

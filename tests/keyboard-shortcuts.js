@@ -106,7 +106,7 @@ ok('header button opens the in-app shortcuts guide',app.includes("$('#shortcutsB
 for(const key of ['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','Ctrl','⌘','shortcut-list'])
   ok(`guide contains ${key}`,app.includes(key));
 ok('help button remains visible on narrow screens',css.includes('.top-actions #shortcutsBtn{display:grid}'));
-ok('service-worker shell is invalidated for the changed keyboard UI',sw.includes('kingdom-bible-v1.4.6-keyboard-shortcuts'));
+ok('service-worker shell is invalidated for changed front-end features',sw.includes('kingdom-bible-v1.4.6-audio-presenter'));
 ok('README documents all added shortcuts',readme.includes('Next verse')&&readme.includes('Previous verse')&&readme.includes('Scroll up/down'));
 
 console.log('\n--- verse navigation across boundaries ---');

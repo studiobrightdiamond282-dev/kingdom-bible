@@ -42,6 +42,17 @@ async function request(base,p,o={}){const r=await fetch(base+p,{...o,headers:{'c
   const longText=Array.from({length:8},(_,i)=>`Verse ${i+1}. The Lord is my shepherd; I shall not want. He maketh me to lie down in green pastures.`).join(' ');
   const chapter=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:longText})});
   assert.equal(chapter.r.status,200,'a chapter-sized request must be chunked and served');
+  /* A chosen voice is validated, used as part of the disk-cache identity, and
+     charged independently from a different voice. */
+  const beforeVoice=Number(chapter.r.headers.get('x-tts-remaining'));
+  const kore=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:'Voice-specific cache sample.',voice:'Kore'})});
+  assert.equal(kore.r.status,200);assert.equal(Number(kore.r.headers.get('x-tts-remaining')),beforeVoice-1);
+  const koreAgain=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:'Voice-specific cache sample.',voice:'Kore'})});
+  assert.equal(koreAgain.r.status,200);assert.equal(koreAgain.r.headers.get('x-tts-remaining'),kore.r.headers.get('x-tts-remaining'),'same text and same voice must hit cache');
+  const puck=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:'Voice-specific cache sample.',voice:'Puck'})});
+  assert.equal(puck.r.status,200);assert.equal(Number(puck.r.headers.get('x-tts-remaining')),Number(kore.r.headers.get('x-tts-remaining'))-1,'a different voice must not reuse another voice cache entry');
+  const invalidVoice=await request(live.base,'/api/speak',{method:'POST',headers:{cookie:reg.session},body:JSON.stringify({text:'Invalid voice sample.',voice:'NotAStudioVoice'})});
+  assert.equal(invalidVoice.r.status,400,'unsupported voice names must be rejected instead of guessed');
   /* With no key configured the feature must refuse cleanly, not crash. */
   off=start(4198,{TTS_API_KEY:''});await ready(off.base);
   const reg2=await request(off.base,'/api/auth/register',{method:'POST',body:JSON.stringify({email:'u@example.com',password:'password-u',name:'U'})});
@@ -49,10 +60,10 @@ async function request(base,p,o={}){const r=await fetch(base+p,{...o,headers:{'c
   assert.equal(refused.r.status,503,'an unconfigured key must produce a clean 503');
   /* Static contracts: the browser must never see a key, and the WAV wrapper
      plus the /api/speak route must exist in the shipped source. */
-  const srv=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8'),app=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  const srv=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8'),app=fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8'),player=fs.readFileSync(path.join(__dirname,'..','public','audio-player.js'),'utf8');
   assert(srv.includes('pcmToWav'),'the server must wrap raw Gemini PCM in a WAV header');
   assert(srv.includes("responseModalities:['AUDIO']"),'Gemini TTS must request the AUDIO response modality');
-  assert(app.includes('/api/speak'),'the reader must call the hub proxy, never Gemini directly');
+  assert(app.includes('/audio-player.js')||player.includes('/api/speak'),'the reader must load the audio player that calls the hub proxy, never Gemini directly');
   assert(!app.includes('GEMINI')&&!app.includes('TTS_API_KEY'),'no Gemini credential or key name may appear in browser code');
   console.log('tts contract: OK');
 }catch(e){console.error('tts contract FAILED:',e);process.exitCode=1}finally{
