@@ -375,13 +375,23 @@ composite black behind the text.
 
 ## Deployment
 
-The app has two halves, and they deploy differently.
+The app has two production targets, and they deploy separately. GitHub is the source of truth;
+a successful GitHub push or merge does **not** by itself prove that both live sites have updated.
 
-**Static PWA (Vercel)** — reading, study, search, prayer, plans and devotional work fully at
-the edge. Vercel runs `node scripts/build-static.js` and serves the generated `dist/` directory.
-The build resolves the legal-page support placeholders from `config/site.js` and deliberately
-omits the private admin login shell. `/admin` is a handoff to the live, session-gated portal;
-`/privacy` and `/refund` are complete static pages with working WhatsApp links.
+**Standing release requirement:** for every production release, publish the release commit to
+GitHub, deploy that same revision to **both** production URLs below, and verify each deployment
+before calling the release complete. Never assume that deploying one target updates the other.
+
+- **Vercel reader:** <https://kingdom-bible-wine.vercel.app> — static PWA for reading, study,
+  search, prayer, plans and devotional work.
+- **Render ministry hub:** <https://kingdom-bible.onrender.com> — live `/api/*` service, service
+  codes, phone remote and audience presentation stream.
+
+**Static PWA (Vercel)** — Vercel runs `node scripts/build-static.js` and serves the generated
+`dist/` directory. The build resolves the legal-page support placeholders from `config/site.js`
+and deliberately omits the private admin login shell. `/admin` is a handoff to the live,
+session-gated portal; `/privacy` and `/refund` are complete static pages with working WhatsApp
+links.
 
 ```bash
 npm run build:static      # local preview of Vercel's static output
@@ -389,54 +399,22 @@ npx vercel --prod         # manual deploy (uses the build and output settings in
 ```
 
 **Live ministry hub (Render)** — `/api/*`, service codes, phone remote, vMix SSE, and live
-presentation run on the Node server deployed at `https://kingdom-bible.onrender.com`. It can
-pair across networks; open Ministry Mode on Render, then use its QR and display URL. Render
-holds sessions in memory, so a hub restart invalidates active service codes.
+presentation run on the Node server at <https://kingdom-bible.onrender.com>. The QR phone link
+(`/remote?code=…`) and vMix/OBS browser-source link (`/present?code=…`) are generated from the same
+service code. Use both generated links; do not remove or replace their `code` query parameter.
+The code is reused after a page refresh and can re-establish the same session after a hub restart;
+the presentation itself is in memory, so resend the verse after a restart.
 
 **Local ministry hub** — `npm start` is the optional same-Wi-Fi/offline alternative. It discovers
 a LAN address and keeps its session on the ministry computer; phone, presenter, and display
 must use that same local hub.
 
 The Vercel static build detects that it has no pairing API and points presenters to Render
-instead of showing a fake service code, blank QR, or raw `HTTP 404`.
-
-## Premium deployment configuration
-
-The premium account foundation is server-side and must not be deployed as a static-only site.
-Copy `.env.example` into deployment secrets and set a new admin password. Set matching
-`PAYSTACK_PUBLIC_KEY` and server-only `PAYSTACK_SECRET_KEY` values from the same Paystack
-(test or live) environment. Never commit either key or an admin password. The public config
-reports whether checkout is correctly configured; it does not prove the keys are valid with
-Paystack or that a live charge has succeeded.
-
-In the Paystack dashboard, register `https://kingdom-bible.onrender.com/api/payments/webhook`
-for `charge.success` and `charge.failed`. The server validates `x-paystack-signature` using
-`PAYSTACK_SECRET_KEY`, then matches the paid reference, account, plan, NGN currency and amount
-to the stored pending transaction. The browser return also calls the authenticated verification
-endpoint, so a lost redirect does not depend on that browser to activate a successful payment.
-Test this end-to-end in an isolated staging deployment with `PAYSTACK_ALLOW_TEST_MODE=true`, then switch the dashboard and both keys to live and leave that flag off in production. Production will not start checkout with test keys by default.
-
-### reCAPTCHA v3 for account actions
-
-Create a reCAPTCHA v3 key in Google's reCAPTCHA admin console and register the production browser domains `kingdom-bible-wine.vercel.app`, `kingdom-bible-velora-7d47.vercel.app`, `kingdom-bible-git-main-velora-7d47.vercel.app`, and `kingdom-bible.onrender.com`. On the **Render account service**, set `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_MIN_SCORE` (default `0.5`), and `RECAPTCHA_ALLOWED_HOSTNAMES` to the exact hostnames Google reports. The Vercel app fetches the public site key from `/api/premium/config`; do not place the secret in Vercel's static bundle, source control, or chat.
-
-The server calls Google's `siteverify` endpoint and checks success, action, score, and hostname for registration, email login, Google sign-in, password-reset requests, and password changes. The secret is sent only from the server. With both keys absent, existing account access remains available while CAPTCHA is not active; a partial setup or missing hostname allowlist returns `503` on those account actions instead of bypassing verification. reCAPTCHA activates only after the keys and hostname allowlist are all set on Render.
-
-The included `server.js` provides email/password signup and login, a 30-day trial, the seven-day
-warning, Paystack initialize/verify/webhook routes, referral wallet entries, withdrawal requests,
-admin free-access grants, and an in-app audit log. The JSON store is suitable for local testing
-only; production should move it to PostgreSQL or another durable database before taking payments.
-Optional self-service password recovery uses Resend: set `EMAIL_API_KEY`, a verified `EMAIL_FROM`,
-and `EMAIL_API_URL` (default `https://api.resend.com/emails`). With no sender configured, the
-administrator-assisted one-time WhatsApp code flow remains enabled. The AI assistant is optional
-and requires `AI_API_KEY`; its “Unlimited” plan is fair-use capped so provider costs cannot grow
-without control.
-
-The administrator portal is at `/admin`. Holding the Kingdom Bible logo for 2.5 seconds only
-opens that route; actual access still requires `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The admin
-can grant free access, review withdrawals, and mark payments complete. Hidden page-by-page
-surveillance is intentionally not implemented: audit logs cover authentication, payment,
-referral, withdrawal, and security events and are explained in the Privacy Policy.
+instead of showing a fake service code, blank QR, or raw `HTTP 404`. After a GitHub push or merge,
+confirm that Vercel and Render both deployed the same revision. If either automatic deploy did not
+run, trigger that target's manual production deploy. Verify both live URLs, their relevant
+assets/routes, and the Render health/API; a green build or health response alone is not enough.
+Record each target's revision and verification result in the release notes.
 
 ## Google Play compliance
 
