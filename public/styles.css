@@ -178,6 +178,7 @@ body.presentation-body.is-debug .presentation-status{display:block}
 .presentation-verse.is-multiverse blockquote{font-size:clamp(48px,6vw,112px)}
 .presentation-verse.is-blank blockquote{min-height:1em}
 .presentation-hint{position:absolute;left:0;right:0;bottom:1.4vh;text-align:center;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#f0b429;opacity:.85}
+
 /* Presentation output is captured by vMix/OBS and treated as a still image.
    The capture browser forwards synthetic mouse input, which otherwise drag-selects
    the verse text and paints a highlight across the output. Locking down selection,
@@ -581,10 +582,11 @@ body[data-season="christmas"] .brand img,body[data-season="new-year-2027"] .bran
 .remote-top .seasonal-ribbon{flex:0 1 145px;min-width:0;max-width:155px;padding:5px 8px;font-size:8px;letter-spacing:.04em}
 body.presentation-body[data-season="christmas"] .presentation-stage::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:0;background:radial-gradient(ellipse at 5% 0,rgba(153,27,47,.18),transparent 34%),radial-gradient(ellipse at 95% 100%,rgba(22,101,52,.13),transparent 35%)}
 body.presentation-body[data-season="new-year-2027"] .presentation-stage::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:0;background:radial-gradient(ellipse at 4% 3%,rgba(245,215,120,.16),transparent 31%),radial-gradient(ellipse at 97% 100%,rgba(103,232,249,.14),transparent 35%)}
-.presentation-stage .presentation-seasonal{position:absolute;z-index:2;top:2.5vh;right:3vw;display:flex;align-items:center;gap:9px;color:#f5d778;font:800 clamp(9px,1vw,15px) var(--ui);letter-spacing:.16em;text-shadow:0 2px 16px rgba(0,0,0,.5)}
+.presentation-stage .presentation-seasonal{position:absolute;z-index:2;top:.75vh;right:3vw;display:flex;align-items:center;gap:8px;color:#f5d778;font:800 clamp(9px,1vw,15px) var(--ui);letter-spacing:.16em;text-shadow:0 2px 16px rgba(0,0,0,.5)}
 .presentation-stage .presentation-seasonal img{width:clamp(48px,7vw,88px);height:auto;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,.28))}
-.presentation-stage .presentation-seasonal img[src*="fireworks-2027"]{width:min(440px,43vw);max-height:17vh;object-fit:contain}
+.presentation-stage .presentation-seasonal img[src*="fireworks-2027"]{width:min(440px,43vw);max-height:12vh;object-fit:contain}
 .presentation-stage .presentation-seasonal[hidden]{display:none}
+@media(max-height:520px){.presentation-stage .presentation-seasonal{top:3px}.presentation-stage .presentation-seasonal img[src*="fireworks-2027"]{max-height:10vh}}
 /* Blank means blackout the complete audience frame, not just the verse. Keeping
    the nodes mounted lets one Show screen update restore the whole composition. */
 body.presentation-body.is-blank{background:#000!important}
