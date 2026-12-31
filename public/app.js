@@ -7,7 +7,7 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.4.3';
+const APP_VERSION='1.4.4';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
 let activeStorageKey=LS,state=loadState(),accountStorageImportedLegacy=false,books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null;
 /* A fallback is required for older Android System WebView builds that do not
@@ -1147,6 +1147,7 @@ function connectCardHtml(){
     <div class="connect-info" ${ready?'':'style="width:100%"'}>
       ${sessionCode?`<div class="code-row"><div class="code-box"><label>Service code</label><strong id="sessionCode">${esc(sessionCode)}</strong></div><button class="secondary-btn small-btn" id="copyCode">Copy code</button></div>`:`<p class="hub-lead">${esc(sessionError||'No service code is available yet.')}</p>`}
       ${ready?`<div class="field" style="margin-top:12px"><label>Direct phone link · code included</label><div class="url-row"><input id="sessionUrl" readonly value="${esc(phoneUrl)}" aria-label="Full phone remote link including service code"><button class="secondary-btn small-btn" id="copyUrl">Copy link</button></div><div class="hub-actions" style="margin-top:9px"><a class="secondary-btn small-btn" href="${esc(phoneUrl)}" target="_blank" rel="noopener" id="openPhoneRemote">Open phone remote</a></div></div>`:''}
+      ${ready?`<div class="field" style="margin-top:12px"><label>vMix / OBS browser-source URL · same code</label><div class="url-row"><input id="displaySourceUrl" readonly value="${esc(displayUrl())}" aria-label="Audience browser-source URL including the same service code"><button class="secondary-btn small-btn" id="copyDisplaySource">Copy link</button></div><p class="hint">The phone QR/link and audience URL use the same service code. Keep the code in both URLs when saving them in vMix or OBS.</p></div>`:''}
       ${!ready?`<div class="hub-actions" style="margin-top:12px"><button class="primary-btn small-btn" id="hubRetry">${sessionCode?'Check again':'Retry pairing'}</button><a class="secondary-btn small-btn" href="${esc(liveHubLink())}" target="_blank" rel="noopener">Open Live Ministry Hub</a></div>`:''}
       <p class="hint" id="netHint">${esc(phoneHint)}</p>
     </div>
@@ -1171,6 +1172,10 @@ function bindConnectCard(){
   }else $('.qr-wrap')?.remove();
   const cc=$('#copyCode');if(cc)cc.onclick=()=>sessionCode&&copyText(sessionCode,'Service code copied');
   const cu=$('#copyUrl');if(cu)cu.onclick=()=>full&&copyText(full,'Full phone link copied');
+  const sourceEl=$('#displaySourceUrl');
+  const sourceUrl=sourceEl&&(sourceEl.value.startsWith('http://')||sourceEl.value.startsWith('https://'))?sourceEl.value:'';
+  const copySource=$('#copyDisplaySource');
+  if(copySource)copySource.onclick=()=>sourceUrl&&copyText(sourceUrl,'Browser-source URL copied');
 }
 function normalizedServiceTimer(){
   const raw=state.ministry.timer;

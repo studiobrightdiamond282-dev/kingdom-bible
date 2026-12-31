@@ -4,6 +4,10 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.4
+
+- **Stable Render ministry links.** Refreshing Ministry Mode or restarting the in-memory hub can reuse the saved service code instead of forcing a new QR scan. The phone QR/link and the vMix/OBS browser-source URL are shown together with the same code. A hub restart resets the live verse, so resend Scripture after recovery.
+
 ## New in v1.4.3
 
 - **Quick-clear phone remote history.** Tap the X beside Recent Scriptures to clear and collapse the history card on this phone. It does not clear the Bible reader's search history or another phone's list; new presentations appear again.
@@ -375,13 +379,23 @@ composite black behind the text.
 
 ## Deployment
 
-The app has two halves, and they deploy differently.
+The app has two production targets, and they deploy separately. GitHub is the source of truth;
+a successful GitHub push or merge does **not** by itself prove that both live sites have updated.
 
-**Static PWA (Vercel)** — reading, study, search, prayer, plans and devotional work fully at
-the edge. Vercel runs `node scripts/build-static.js` and serves the generated `dist/` directory.
-The build resolves the legal-page support placeholders from `config/site.js` and deliberately
-omits the private admin login shell. `/admin` is a handoff to the live, session-gated portal;
-`/privacy` and `/refund` are complete static pages with working WhatsApp links.
+**Standing release requirement:** for every production release, publish the release commit to
+GitHub, deploy that same revision to **both** production URLs below, and verify each deployment
+before calling the release complete. Never assume that deploying one target updates the other.
+
+- **Vercel reader:** <https://kingdom-bible-wine.vercel.app> — static PWA for reading, study,
+  search, prayer, plans and devotional work.
+- **Render ministry hub:** <https://kingdom-bible.onrender.com> — live `/api/*` service, service
+  codes, phone remote and audience presentation stream.
+
+**Static PWA (Vercel)** — Vercel runs `node scripts/build-static.js` and serves the generated
+`dist/` directory. The build resolves the legal-page support placeholders from `config/site.js`
+and deliberately omits the private admin login shell. `/admin` is a handoff to the live,
+session-gated portal; `/privacy` and `/refund` are complete static pages with working WhatsApp
+links.
 
 ```bash
 npm run build:static      # local preview of Vercel's static output
@@ -389,16 +403,22 @@ npx vercel --prod         # manual deploy (uses the build and output settings in
 ```
 
 **Live ministry hub (Render)** — `/api/*`, service codes, phone remote, vMix SSE, and live
-presentation run on the Node server deployed at `https://kingdom-bible.onrender.com`. It can
-pair across networks; open Ministry Mode on Render, then use its QR and display URL. Render
-holds sessions in memory, so a hub restart invalidates active service codes.
+presentation run on the Node server at <https://kingdom-bible.onrender.com>. The QR phone link
+(`/remote?code=…`) and vMix/OBS browser-source link (`/present?code=…`) are generated from the same
+service code. Use both generated links; do not remove or replace their `code` query parameter.
+The code is reused after a page refresh and can re-establish the same session after a hub restart;
+the presentation itself is in memory, so resend the verse after a restart.
 
 **Local ministry hub** — `npm start` is the optional same-Wi-Fi/offline alternative. It discovers
 a LAN address and keeps its session on the ministry computer; phone, presenter, and display
 must use that same local hub.
 
 The Vercel static build detects that it has no pairing API and points presenters to Render
-instead of showing a fake service code, blank QR, or raw `HTTP 404`.
+instead of showing a fake service code, blank QR, or raw `HTTP 404`. After a GitHub push or merge,
+confirm that Vercel and Render both deployed the same revision. If either automatic deploy did not
+run, trigger that target's manual production deploy. Verify both live URLs, their relevant
+assets/routes, and the Render health/API; a green build or health response alone is not enough.
+Record each target's revision and verification result in the release notes.
 
 ## Premium deployment configuration
 

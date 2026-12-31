@@ -88,6 +88,7 @@ const htmlOnApi={status:200,json:false,body:null};
   ok('a blank QR canvas is removed rather than shown',/qr-wrap'\)\?\.remove\(\)/.test(app));
   ok('the phone link embeds the service code exactly once',/function remoteUrl\(\)\{const origin=phoneOrigin\(\);return origin&&sessionCode\?origin\+'\/remote\?code='/.test(app)&&/drawQR\(full/.test(app));
   ok('the old copy-link fallback is visible',/Direct phone link/.test(app)&&/Open phone remote/.test(app)&&/Copy link/.test(app));
+  ok('the connect card exposes a copyable vMix/OBS URL with the active code',/id="displaySourceUrl" readonly value="\$\{esc\(displayUrl\(\)\)\}"/.test(app)&&/id="copyDisplaySource"/.test(app));
   ok('localhost without a discovered LAN address never gets a phone QR',/function phoneOrigin\(\)[\s\S]*?return a\?`http:\/\/\$\{a\}:[\s\S]*?:null/.test(app));
   ok('private IPv4 hubs are identified for same-Wi-Fi guidance',/function isPrivateIPv4Host\(\)/.test(app)&&/function isLocalHubHost\(\)/.test(app));
   ok('QR and direct phone link require a real code plus reachable origin',/const phoneUrl=sessionCode&&origin\?remoteUrl\(\):''/.test(app)&&/drawQR\(full/.test(app));
@@ -133,6 +134,8 @@ const htmlOnApi={status:200,json:false,body:null};
     const probeSrc=fs.readFileSync(path.join(__dirname,'../public/hub-probe.js'),'utf8');
     const css=fs.readFileSync(path.join(__dirname,'../public/styles.css'),'utf8');
     ok('server exposes the live hub URL in premium config',/liveHubUrl/.test(serverSrc));
+    ok('an empty hub restores the saved code without replacing an active session',/function resumeSessionCode\(value\)[\s\S]*?if\(!session\.code&&\/\^\[A-Z0-9\]\{4,6\}\$\/\.test\(saved\)\)startSession\(saved\)/.test(serverSrc));
+    ok('session status, remote actions and SSE reconnects can restore the saved code',/const code=resumeSessionCode\(b\.code\)/.test(serverSrc)&&/const code=resumeSessionCode\(u\.searchParams\.get\('code'\)\)/.test(serverSrc));
     ok('server live hub defaults to the Render ministry hub',
       serverSrc.includes('https://kingdom-bible.onrender.com'));
     ok('hub-probe exports the live hub URL',/LIVE_HUB_URL/.test(probeSrc)&&/LIVE_HUB_URL=/.test(probeSrc));

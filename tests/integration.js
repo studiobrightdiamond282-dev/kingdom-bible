@@ -251,6 +251,7 @@ const QR=global.window.QR;
     }
     const presentUrl=`${baseUrl}/present?code=${encodeURIComponent(code)}`;
     ok('vMix browser-source URL is well formed',/^http:\/\/(?:\d+\.\d+\.\d+\.\d+|localhost):\d+\/present\?code=[A-Z0-9]{4,6}$/.test(presentUrl),presentUrl);
+    ok('vMix URL and phone QR use the same service code',new URL(presentUrl).searchParams.get('code')===code&&(!qrTarget||new URL(qrTarget).searchParams.get('code')===new URL(presentUrl).searchParams.get('code')));
     const pres=await fetch(B+'/present?code='+code);
     const presHtml=await pres.text();
     /* /present serves the app shell, which renders the capture stage from JS */

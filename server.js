@@ -13,7 +13,7 @@ const ROOT=path.join(__dirname,'public'),DATA=path.join(__dirname,'data');
 const {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,SUPABASE_GOOGLE_ENABLED}=require('./config/supabase.js');
 const SUPABASE_ORIGIN=(()=>{try{return new URL(SUPABASE_URL).origin}catch{return ''}})();
 const PORT=Number(process.env.PORT||4173),HOST='0.0.0.0';
-const APP='KINGDOM BIBLE',VERSION='1.4.3';
+const APP='KINGDOM BIBLE',VERSION='1.4.4';
 /* Static and server-rendered contact data comes from config/site.js. */
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp4':'video/mp4','.webm':'video/webm','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8'};
 /* Absolute origin used for the link-preview urls (og:image and friends).
@@ -203,6 +203,15 @@ function startSession(pin){
   session.remoteCount=0;
   broadcast('session',{code:session.code,createdAt:session.createdAt});
   return session.code;
+}
+
+/* A copied service URL is the recovery credential for the volatile session. Restore
+   its exact code on the first request after restart, but never replace an active
+   ministry service with a different code. */
+function resumeSessionCode(value){
+  const saved=String(value||'').trim().toUpperCase();
+  if(!session.code&&/^[A-Z0-9]{4,6}$/.test(saved))startSession(saved);
+  return saved;
 }
 
 /* The service code is a LAN-wide secret: it is what lets a phone drive the projector.
@@ -1655,13 +1664,19 @@ const server=http.createServer(async(req,res)=>{
     }
     if(p==='/api/session/status'&&req.method==='POST'){
       const b=await body(req);res.setHeader('Cache-Control','no-store');
-      if(!codeValid(b.code))return json(res,401,{ok:false,error:'Incorrect service code'});
+      /* A saved URL is the recovery credential for the in-memory session. Render
+         can restart its process between visits; if no service is active, restore
+         the exact code from the presenter's, phone's, or vMix URL instead of
+         minting a different one. Never replace a different active service. */
+      const code=resumeSessionCode(b.code);
+      if(!codeValid(code))return json(res,401,{ok:false,error:'Incorrect service code'});
       session.remoteCount=Math.max(1,session.remoteCount);
       return json(res,200,Object.assign({ok:true},snapshot(true,true)));
     }
     if(p==='/api/remote/action'&&req.method==='POST'){
       const b=await body(req);
-      if(!codeValid(b.code))return json(res,401,{ok:false,error:'Incorrect service code'});
+      const code=resumeSessionCode(b.code);
+      if(!codeValid(code))return json(res,401,{ok:false,error:'Incorrect service code'});
       const out=applyAction(b.action);
       return json(res,out.ok?200:400,out);
     }
@@ -1684,8 +1699,8 @@ const server=http.createServer(async(req,res)=>{
     }
 
     if(p==='/api/stream'){
-      const b=u.searchParams.get('code');res.setHeader('Cache-Control','no-store');
-      if(!codeValid(b))return json(res,401,{ok:false,error:'Incorrect service code'});
+      const code=resumeSessionCode(u.searchParams.get('code'));res.setHeader('Cache-Control','no-store');
+      if(!codeValid(code))return json(res,401,{ok:false,error:'Incorrect service code'});
       headers(res,'text/event-stream; charset=utf-8');
       res.write('retry: 3000\n\n');
       res.write('event: hello\ndata: '+JSON.stringify(snapshot(false,true))+'\n\n');
