@@ -61,10 +61,10 @@
     {id:'hard-13',difficulty:'hard',prompt:'What was the name of the runaway slave in Paul’s letter to Philemon?',options:['Onesimus','Tychicus','Aristarchus','Epaphroditus'],answer:0,reference:'Philemon 1:10–16'},
     {id:'hard-14',difficulty:'hard',prompt:'Which Old Testament book contains the line “the righteous shall live by his faith”?',options:['Obadiah','Habakkuk','Zephaniah','Nahum'],answer:1,reference:'Habakkuk 2:4'},
     {id:'hard-15',difficulty:'hard',prompt:'Which prophet was told to buy a field while Jerusalem was under siege?',options:['Jeremiah','Ezekiel','Haggai','Zechariah'],answer:0,reference:'Jeremiah 32:6–15'},
-    {id:'hard-16',difficulty:'hard',prompt:'Which city was Saul approaching when a light from heaven stopped him?',options:['Jerusalem','Damascus','Antioch','Tarsus'],answer:1,reference:'Acts 9:3'}, 
+    {id:'hard-16',difficulty:'hard',prompt:'Which city was Saul approaching when a light from heaven stopped him?',options:['Jerusalem','Damascus','Antioch','Tarsus'],answer:1,reference:'Acts 9:3'},
     {id:'hard-17',difficulty:'hard',prompt:'What was the name of the silversmith who stirred up the riot in Ephesus?',options:['Alexander','Demetrius','Dionysius','Eutychus'],answer:1,reference:'Acts 19:24–29'},
     {id:'hard-18',difficulty:'hard',prompt:'Which king of Salem blessed Abram?',options:['Abimelech','Melchizedek','Adoni-zedek','Bera'],answer:1,reference:'Genesis 14:18–20'},
-    {id:'hard-19',difficulty:'hard',prompt:'What was the name of Jeremiah’s cousin who offered him a field in Anathoth?',options:['Hanamel','Baruch','Gedaliah','Ebed-melech'],answer:0,reference:'Jeremiah 32:7–9'}, 
+    {id:'hard-19',difficulty:'hard',prompt:'What was the name of Jeremiah’s cousin who offered him a field in Anathoth?',options:['Hanamel','Baruch','Gedaliah','Ebed-melech'],answer:0,reference:'Jeremiah 32:7–9'},
     {id:'hard-20',difficulty:'hard',prompt:'How many letters to churches are in Revelation chapters 2–3?',options:['5','6','7','12'],answer:2,reference:'Revelation 1:11; chapters 2–3'}
   ];
 });

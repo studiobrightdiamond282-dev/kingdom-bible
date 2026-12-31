@@ -50,14 +50,24 @@ const available=()=>!!SR&&secure();
 const notify=(m,t)=>{if(hooks&&hooks.notify)hooks.notify(m,t)};
 
 /* ---------- UI ---------- */
+function touchControlsHtml(){
+  const versions=[['','Reader choice'],...(hooks&&Array.isArray(hooks.translations)?hooks.translations:[]).map(id=>[id,String(id).toUpperCase()])];
+  return `<section class="voice-touch-panel" aria-labelledby="voiceTouchTitle">
+    <div class="voice-touch-heading"><div><h3 id="voiceTouchTitle">Manual and touch controls</h3><p>These controls work without speech recognition.</p></div><span class="pill">Manual fallback</span></div>
+    <form id="voiceManualForm" class="voice-manual-form"><div class="field"><label for="voiceManualRef">Bible reference</label><input id="voiceManualRef" maxlength="120" autocomplete="off" placeholder="John 3:16 or Psalm 23" required></div><div class="field"><label for="voiceManualTr">Translation</label><select id="voiceManualTr">${versions.map(([id,label])=>`<option value="${esc(id)}" ${settings.tr===id?'selected':''}>${esc(label)}</option>`).join('')}</select></div><button type="submit" class="primary-btn">Present reference</button></form>
+    <div class="voice-touch-buttons" aria-label="Audience display touch controls"><button type="button" class="secondary-btn" id="voiceTouchPrev" aria-label="Show previous verse">← Previous verse</button><button type="button" class="secondary-btn" id="voiceTouchNext" aria-label="Show next verse">Next verse →</button><button type="button" class="secondary-btn" id="voiceTouchBlank" aria-label="Blank audience screen">Blank screen</button><button type="button" class="secondary-btn" id="voiceTouchShow" aria-label="Show current verse">Show verse</button></div>
+  </section>`;
+}
 function cardHtml(){
   if(!SR)return `<section class="card voice-card" id="voiceCard">
-    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Not available in this browser</span></div>
-    <div class="notice">This browser does not provide speech recognition. Open KINGDOM BIBLE in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on the ministry computer to use Voice Preacher Mode. Everything else keeps working here.</div>
+    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Speech recognition unavailable</span></div>
+    <div class="notice voice-fallback" role="status"><strong>Speech recognition is unavailable in this browser.</strong> Voice commands cannot run here. Use the manual reference field and touch controls below, or open KINGDOM BIBLE in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on the ministry computer.</div>
+    ${touchControlsHtml()}
   </section>`;
   if(!secure())return `<section class="card voice-card" id="voiceCard">
-    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Needs a secure page</span></div>
-    <div class="notice">Browsers only allow microphone access on a secure page. Open this app at <strong>https://</strong> (the public website) or on <strong>http://localhost:4173</strong> on the ministry computer — a plain <code>http://192.168…</code> LAN address cannot use the microphone. The phone remote and presenter control still work here.</div>
+    <div class="section-head" style="margin:0 0 10px"><div><div class="eyebrow">PREMIUM · HANDS-FREE</div><h2>Voice Preacher Mode</h2><p>Speak a reference — the verse appears on the audience display instantly.</p></div><span class="pill"><span class="status-dot off"></span> Secure page required</span></div>
+    <div class="notice voice-fallback" role="status"><strong>Microphone recognition is unavailable on this insecure page.</strong> Voice commands are disabled. Use the manual reference field and touch controls below. For the microphone, open the app at <strong>https://</strong> or <strong>http://localhost:4173</strong>; plain HTTP LAN addresses cannot use it.</div>
+    ${touchControlsHtml()}
   </section>`;
   const listening=wantListen;
   return `<section class="card voice-card" id="voiceCard">
@@ -72,6 +82,7 @@ function cardHtml(){
       <p style="margin:4px 0 0;font-size:12px;color:var(--muted)">Say “John chapter three verse sixteen”, “First John 2 verse 5”, “Psalm 23 verse 1 to 3” — then “<em>next verse</em>”, “<em>previous verse</em>”, “<em>blank screen</em>”, “<em>show the verse</em>” or “<em>stop listening</em>”.</p>
     </div>
   </div>
+  ${touchControlsHtml()}
   <div class="voice-transcript" id="voiceTranscript">${listening?'Listening…':'The live transcript appears here while listening.'}</div>
   <div class="voice-settings">
     <div class="field"><label>Translation</label><select id="voiceTr">
@@ -521,6 +532,14 @@ function bind(h){
   hooks=h;
   const mic=$('#voiceMic');
   if(mic)mic.onclick=()=>{wantListen?stop():start()};
+  const manual=$('#voiceManualForm');if(manual)manual.onsubmit=async e=>{
+    e.preventDefault();const raw=$('#voiceManualRef')?.value.trim()||'',hit=g.KingdomRef?.parse(raw,hooks.books);
+    if(!hit){notify(`Could not recognise “${raw}”. Enter a Bible reference such as John 3:16. No verse was sent.`,'error');return}
+    const translation=$('#voiceManualTr')?.value||settings.tr;
+    try{const result=await hooks.present(hit,translation);if(result===false||result?.ok===false){notify(result?.error||'The passage was not sent to the display.','error');return}addLog(`${result?.ref||g.KingdomRef.format(hit,hooks.books)||'Reference'} manually presented`,'hit',null,null,'▣');$('#voiceManualRef').value=''}catch(error){notify(error?.message||'Could not present this reference.','error')}
+  };
+  const touchActions={voiceTouchPrev:hooks.prev,voiceTouchNext:hooks.next,voiceTouchBlank:hooks.blank,voiceTouchShow:hooks.show};
+  for(const [id,action] of Object.entries(touchActions)){const button=$('#'+id);if(button)button.onclick=async()=>{if(typeof action!=='function')return;try{const result=await action();if(result===false||result?.ok===false)notify(result?.error||'Display update failed.','error')}catch(error){notify(error?.message||'Display update failed.','error')}}}
   const tr=$('#voiceTr');if(tr)tr.onchange=e=>{settings.tr=e.target.value;persist();if(hooks.warm)hooks.warm(settings.tr)};
   const lang=$('#voiceLang');if(lang)lang.onchange=e=>{settings.lang=e.target.value;persist();engine='unknown';engineNote='';if(wantListen){/* apply the new language live */if(rec){try{rec.onend=null;rec.stop()}catch{}rec=null;starting=false}ensureOnDevice();spin()}};
   const auto=$('#voiceAuto');if(auto)auto.onchange=e=>{settings.auto=!!e.target.checked;persist()};

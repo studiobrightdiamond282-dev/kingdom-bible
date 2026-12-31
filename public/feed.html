@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>KINGDOM BIBLE · Lyrics & Announcements Feed</title>
+  <style>
+    :root{color-scheme:dark light;font-family:Arial,Helvetica,sans-serif;background:transparent;color:#fff}
+    *{box-sizing:border-box}
+    html,body{width:100%;height:100%;min-height:100%;margin:0;background:transparent;overflow:hidden}
+    body{display:grid;place-items:center}
+    #feedFrame{width:100%;max-height:100%;padding:clamp(20px,5vw,88px);text-align:center;overflow:hidden;border-radius:clamp(0px,1vw,18px);opacity:1;transition:opacity .18s ease}
+    #feedFrame[hidden]{display:none}
+    #feedFrame.dark{background:rgba(3,7,18,.92);color:#fff}
+    #feedFrame.light{background:rgba(255,255,255,.95);color:#101827}
+    #feedFrame.transparent{background:linear-gradient(90deg,rgba(2,6,23,.82),rgba(2,6,23,.62),rgba(2,6,23,.82));color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.82)}
+    #feedTitle{margin:0 0 clamp(12px,2vh,25px);color:#f4d574;font-size:clamp(18px,3.2vw,46px);font-weight:900;letter-spacing:.045em;text-transform:uppercase;overflow-wrap:anywhere}
+    #feedText{max-width:1500px;margin:auto;font-size:clamp(24px,5.2vw,80px);font-weight:650;line-height:1.3;white-space:pre-wrap;overflow-wrap:anywhere}
+    #feedFrame.light #feedTitle{color:#8b6500}
+    #feedFrame.light #feedText{color:#111827}
+    #feedDebug{position:fixed;left:12px;bottom:12px;padding:8px 10px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(0,0,0,.72);color:#d7deea;font:12px/1.4 Arial,sans-serif}
+    #feedDebug[hidden]{display:none}
+  </style>
+</head>
+<body>
+  <main id="feedFrame" class="transparent" aria-live="polite" aria-atomic="true" hidden>
+    <h1 id="feedTitle"></h1>
+    <div id="feedText"></div>
+  </main>
+  <div id="feedDebug" hidden>Lyrics & announcements source is ready. Publish text from Ministry Mode.</div>
+  <script src="/feed.js" defer></script>
+</body>
+</html>

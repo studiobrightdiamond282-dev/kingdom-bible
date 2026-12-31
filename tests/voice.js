@@ -29,8 +29,14 @@ global.KingdomRef=REF;
 delete require.cache[require.resolve('../public/voice.js')];
 require('../public/voice.js');
 const Voice=global.KingdomVoice;
-const hooks={books,present:hit=>{calls.push(hit);return Promise.resolve({ref:REF.format(hit,books)})},gotoVerse:()=>Promise.resolve({ref:'John 3:16'}),next:()=>Promise.resolve(),prev:()=>Promise.resolve(),blank:()=>Promise.resolve(),show:()=>Promise.resolve(),notify:()=>{}};
+const hooks={books,translations:['kjv','asv','web','bsb','dby','ylt','gnv'],present:hit=>{calls.push(hit);return Promise.resolve({ref:REF.format(hit,books)})},gotoVerse:()=>Promise.resolve({ref:'John 3:16'}),next:()=>Promise.resolve(),prev:()=>Promise.resolve(),blank:()=>Promise.resolve(),show:()=>Promise.resolve(),notify:()=>{}};
 let calls=[];
+Voice.bind(hooks);
+const voiceCard=Voice.cardHtml();
+for(const id of ['voiceManualForm','voiceManualRef','voiceTouchPrev','voiceTouchNext','voiceTouchBlank','voiceTouchShow'])assert(voiceCard.includes(id),`Voice Preacher Mode includes ${id}`);
+const voiceSource=require('node:fs').readFileSync(require.resolve('../public/voice.js'),'utf8');
+assert(voiceSource.includes('Speech recognition is unavailable in this browser.'),'unavailable recognition is explained prominently');
+assert(voiceSource.includes('Use the manual reference field and touch controls below'),'unavailable recognition directs the presenter to the manual fallback');
 
 function frame(text,isFinal=false){
   recogniser.onresult({resultIndex:0,results:[Object.assign({isFinal}, {'0':{transcript:text}})]});

@@ -10,7 +10,7 @@ const WORKSPACE_FIELDS={
   planProgress:'reading_plan_progress',history:'reading_history',readingDays:'reading_days',
   chaptersRead:'chapters_read',favorites:'favorites',devotionalDone:'devotional_done',
   quizStats:'quiz_stats',customPlans:'custom_plans',presentationHistory:'presentation_history',
-  aiHistory:'study_history',reader:'last_reader'
+  aiHistory:'study_history',reader:'last_reader',audio:'audio_preferences'
 };
 const ARRAY_FIELDS=new Set(['prayers','history','readingDays','chaptersRead','devotionalDone','customPlans','presentationHistory','aiHistory']);
 let clientPromise=null,activeUserId='',hydratedUserId='',saveTimer=null,pendingState=null,pendingUserId='';

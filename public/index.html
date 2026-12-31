@@ -70,6 +70,7 @@
       <div class="top-actions">
         <button id="themeBtn" class="icon-btn" aria-label="Change appearance">◐</button>
         <button id="notifBtn" class="icon-btn" aria-label="Notifications">♢</button>
+        <button id="shortcutsBtn" class="icon-btn shortcuts-btn" aria-label="Open keyboard shortcuts guide" title="Keyboard shortcuts">⌨</button>
         <button class="avatar top-avatar" data-route="profile" aria-label="Open profile">S</button>
       </div>
     </header>
@@ -81,6 +82,7 @@
     <button id="quickBtn" class="quick-fab" aria-label="Quick actions">+</button>
   </div>
 
+  <div id="audioPlayerRoot" class="audio-player-root" hidden></div>
   <div id="modalRoot"></div>
   <div id="toastRoot" class="toast-root" aria-live="polite"></div>
   <script src="/runtime-config.js" defer></script>
@@ -99,6 +101,7 @@
   <script src="/seasonal.js" defer></script>
   <script src="/quiz-engine.js" defer></script>
   <script src="/quiz-bank.js" defer></script>
+  <script src="/audio-player.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/auth-fix.js" defer></script>
   <script src="/profile-fix.js" defer></script>

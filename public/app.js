@@ -8,8 +8,8 @@ const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
 const APP_VERSION='1.4.6';
-const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
-let activeStorageKey=LS,state=loadState(),accountStorageImportedLegacy=false,books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null;
+const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},audio:{speed:1,repeatMode:'off',repeatCount:3,sleepMinutes:0,studioVoice:'Fenrir',passageStartVerse:1,passageEndVerse:0,listeningPlanId:'',planProgress:{}},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0},feed:{title:'',text:'',theme:'transparent',enabled:false}}};
+let activeStorageKey=LS,state=loadState(),accountStorageImportedLegacy=false,books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null,verseStepQueue=Promise.resolve();
 /* A fallback is required for older Android System WebView builds that do not
    implement structuredClone. DEFAULT contains only JSON-safe data. */
 function cloneDefault(){return typeof structuredClone==='function'?structuredClone(DEFAULT):JSON.parse(JSON.stringify(DEFAULT))}
@@ -173,6 +173,28 @@ async function ensureBooksLoaded(){
   })().catch(error=>{booksPromise=null;throw error});
   return booksPromise;
 }
+function initAudioPlayer(){
+  const player=window.KingdomAudioPlayer,rootEl=$('#audioPlayerRoot');if(!player||!rootEl)return false;
+  return player.init({
+    root:rootEl,books,translations:TR,loadBook,parseRef,
+    getPrefs:()=>state.audio||(state.audio={speed:1,repeatMode:'off',repeatCount:3,sleepMinutes:0,studioVoice:'Fenrir',passageStartVerse:1,passageEndVerse:0,listeningPlanId:'',planProgress:{}}),
+    save,saveQuiet,getReader:()=>({...state.reader}),getMode:()=>state.profile.voice,
+    setMode:mode=>{state.profile.voice=mode==='studio'?'studio':'device'},
+    planDefinitions:[...PLANS,...(Array.isArray(state.customPlans)?state.customPlans:[]).filter(plan=>plan&&plan.id&&!PLANS.some(item=>item.id===plan.id)).map(plan=>({id:plan.id,name:plan.name||'Custom plan',days:Array.isArray(plan.refs)?plan.refs.length:1}))],
+    readPlan:(id,day)=>window.KingdomPlans?.readings?.(id,day,books,state.customPlans||[])||[],
+    openModal:modal,closeModal,toast,
+    onVerse:position=>{
+      const prior=state.reader,book=Number(position.book),chapter=Number(position.chapter),verse=Number(position.verse),translation=position.translation||prior.translation;
+      state.reader={...prior,book,chapter,lastVerse:verse,translation};saveQuiet();
+      if(route!=='bible')return;
+      if(prior.book!==book||prior.chapter!==chapter||prior.translation!==translation){
+        Promise.resolve(renderBible()).then(()=>{if(route==='bible'&&state.reader.book===book&&state.reader.chapter===chapter&&state.reader.translation===translation)focusReaderVerse(verse)}).catch(()=>{});
+      }else{
+        const select=$('#readerVerse');if(select)select.value=String(verse);focusReaderVerse(verse);
+      }
+    }
+  });
+}
 async function init(){
   const cloudIntent=consumeCloudAuthIntent();
   updateProfileBits();
@@ -201,7 +223,7 @@ async function init(){
     return;
   }
   try{await ensureBooksLoaded()}catch(e){$('#main').innerHTML=`<div class="empty-state"><h3>Unable to load Bible library</h3><p>${esc(e.message)}</p><button class="secondary-btn" id="retryBooks">Try again</button></div>`;$('#retryBooks').onclick=()=>init();return}
-  clearSignInGate();paintTrialBanner();
+  initAudioPlayer();clearSignInGate();paintTrialBanner();
   navigate(routeFromHash(),false);
   const openUpgrade=consumeUpgradeIntent();
   if(adminIntent){if(accountState.role==='admin')location.replace('/admin');else window.KingdomPremium?.openAuth?.('login')}
@@ -213,6 +235,48 @@ function renderNav(){
   $('#desktopNav').innerHTML=NAV.map((n,i)=>`${i===8?'<div class="nav-sep">MINISTRY & ACCOUNT</div>':''}<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
   const mob=NAV.filter(n=>['home','bible','quiz','search','prayer','profile'].includes(n[0]));
   $('#mobileNav').innerHTML=mob.map(n=>`<button class="nav-btn" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');
+}
+function isShortcutTypingTarget(target){
+  for(let el=target;el;el=el.parentElement){
+    const tag=String(el.tagName||'').toLowerCase();
+    if(tag==='input'||tag==='textarea'||tag==='select')return true;
+    const editableAttr=typeof el.getAttribute==='function'?el.getAttribute('contenteditable'):null;
+    const role=typeof el.getAttribute==='function'?el.getAttribute('role'):null;
+    if(el.isContentEditable===true||(editableAttr!==null&&String(editableAttr).toLowerCase()!=='false')||role==='textbox')return true;
+  }
+  return false;
+}
+function scrollByShortcut(direction){
+  const modal=$('#modalRoot .modal'),target=modal?.querySelector('.command-results')||modal;
+  const distance=Math.max(160,Math.round((target?.clientHeight||window.innerHeight||600)*.75))*direction;
+  if(target){
+    if(typeof target.scrollBy==='function'){
+      try{target.scrollBy({top:distance,behavior:'smooth'});return}catch{}
+    }
+    target.scrollTop=Math.max(0,(Number(target.scrollTop)||0)+distance);return;
+  }
+  if(typeof window.scrollBy==='function'){
+    try{window.scrollBy({top:distance,behavior:'smooth'});return}catch{}
+    window.scrollBy(0,distance);return;
+  }
+  const scroller=document.scrollingElement||document.documentElement;
+  scroller.scrollTop=Math.max(0,(Number(scroller.scrollTop)||0)+distance);
+}
+function handleKeyboardShortcut(e){
+  if(!e||e.defaultPrevented||isShortcutTypingTarget(e.target)||document.body?.classList?.contains('presentation-body'))return;
+  const key=String(e.key||'');
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&key.toLowerCase()==='k'){
+    e.preventDefault();openCommand();return;
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  const modalOpen=!!$('#modalRoot .modal');
+  if(modalOpen){if(key==='ArrowUp'||key==='ArrowDown'){e.preventDefault();scrollByShortcut(key==='ArrowUp'?-1:1)}return}
+  if(key==='ArrowRight'||key==='ArrowLeft'){e.preventDefault();queueVerseStep(key==='ArrowRight'?1:-1);return}
+  if(key==='ArrowUp'||key==='ArrowDown'){e.preventDefault();scrollByShortcut(key==='ArrowUp'?-1:1);return}
+  const shortcut=key.toLowerCase();
+  if(shortcut==='b'){e.preventDefault();navigate('bible')}
+  else if(shortcut==='s'){e.preventDefault();navigate('search')}
+  else if(shortcut==='p'){e.preventDefault();navigate('ministry')}
 }
 function bindGlobal(){
   document.addEventListener('click',e=>{
@@ -226,7 +290,7 @@ function bindGlobal(){
   window.KingdomPremium&&(window.KingdomPremium.onAuth=async u=>{
     /* Signing out immediately returns to the blocking sign-in screen; no reader
        route remains available until a server-confirmed session is restored. */
-    if(!u){window.KingdomVoice?.stop?.(true);stopStudio();
+    if(!u){window.KingdomVoice?.stop?.(true);stopStudio();window.KingdomAudioPlayer?.destroy?.();
       applyAccount(null);updateProfileBits();paintTrialBanner();bindNotifications();showSignInGate();
       if(new URLSearchParams(location.search).get('admin')==='1')window.KingdomPremium?.openAuth?.('login');
       return true;
@@ -239,7 +303,7 @@ function bindGlobal(){
       $('#retryBooks').onclick=async()=>{try{await ensureBooksLoaded();const hash=location.hash.slice(1);navigate(NAV.some(n=>n[0]===hash.split('/')[0])?hash:'home',false)}catch(e){toast(e.message,'error')}};
       toast('You are signed in. Reconnect to load Bible books.','error');return true;
     }
-    clearSignInGate();updateProfileBits();paintTrialBanner();bindNotifications();
+    initAudioPlayer();clearSignInGate();updateProfileBits();paintTrialBanner();bindNotifications();
     const adminLogin=new URLSearchParams(location.search).get('admin')==='1';
     if(adminLogin&&u.role==='admin'){location.replace('/admin');return true}
     if(adminLogin&&u.role!=='admin')toast('This account does not have administrator access','error');
@@ -247,7 +311,7 @@ function bindGlobal(){
     return true;
   });
   window.KingdomPremium&&(window.KingdomPremium.onPasswordReset=msg=>{toast(msg||'Password updated successfully','success')});
-  $('#commandBtn').onclick=openCommand;$('#quickBtn').onclick=openQuick;$('#themeBtn').onclick=cycleTheme;$('#backBtn')&&($('#backBtn').onclick=goBack);
+  $('#commandBtn').onclick=openCommand;$('#quickBtn').onclick=openQuick;$('#themeBtn').onclick=cycleTheme;$('#shortcutsBtn')&&($('#shortcutsBtn').onclick=openShortcutsGuide);$('#backBtn')&&($('#backBtn').onclick=goBack);
   /* ---- notifications ----
    This used to be a permanent "No new notifications" toast, which is the worst
    kind of dead control: it looks live and can never deliver anything. It now shows
@@ -292,17 +356,11 @@ $('#notifBtn')&&bindNotifications();
      always fires — so the button never gets stranded visible or invisible. */
   window.addEventListener('popstate',paintBackBtn);
   window.addEventListener('keydown',e=>{
-    if(!accountState.signedIn)return;
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCommand();return}
-    if(e.ctrlKey||e.metaKey||e.altKey)return;
-    const t=e.target;
+    if(!accountState.signedIn||isShortcutTypingTarget(e.target))return;
     /* Backspace is the delete key the moment a caret is in a field — never
        steal it, or typing would navigate away mid-sentence. */
-    if(t&&(/input|textarea|select/i.test(t.tagName)||t.isContentEditable))return;
-    if(e.key==='Backspace'){e.preventDefault();goBack();return}
-    if(e.key.toLowerCase()==='b')navigate('bible');
-    if(e.key.toLowerCase()==='s')navigate('search');
-    if(e.key.toLowerCase()==='p')navigate('ministry');
+    if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&e.key==='Backspace'){e.preventDefault();goBack();return}
+    handleKeyboardShortcut(e);
   });let adminHold=null;$$('[data-admin-trigger]').forEach(logo=>{const start=()=>{clearTimeout(adminHold);adminHold=setTimeout(()=>{location.href='/admin'},2500)},cancel=()=>clearTimeout(adminHold);logo.addEventListener('pointerdown',start);logo.addEventListener('pointerup',cancel);logo.addEventListener('pointercancel',cancel);logo.addEventListener('pointerleave',cancel)})
 }
 /* ---------- back navigation ----------
@@ -330,7 +388,7 @@ function goBack(){
      ping-ponging between Home and the deep link forever. */
   if(route!=='home'){if(typeof history.replaceState==='function')history.replaceState({depth:0},'','#home');navigate('home',false)}
 }
-function navigate(to,push=true){if(!accountState.signedIn){showSignInGate();return}const nextRoute=to.split('/')[0]||'home';if(route==='ministry'&&nextRoute!=='ministry'&&serviceTimerInterval){clearInterval(serviceTimerInterval);serviceTimerInterval=null}route=nextRoute;if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage(route);if(push)history.pushState({depth:backDepth()+1},'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();renderRoute(to);scrollTo(0,0);paintBackBtn()}
+function navigate(to,push=true){if(!accountState.signedIn){showSignInGate();return Promise.resolve(false)}const nextRoute=to.split('/')[0]||'home';if(route==='ministry'&&nextRoute!=='ministry'&&serviceTimerInterval){clearInterval(serviceTimerInterval);serviceTimerInterval=null}route=nextRoute;if(typeof window!=='undefined')window.KingdomAnalytics?.trackPage(route);if(push)history.pushState({depth:backDepth()+1},'','#'+to);$$('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.route===route));const info=NAV.find(n=>n[0]===route)||NAV[0];$('#pageTitle').textContent=info[2];$('#pageEyebrow').textContent=route==='ministry'?'MINISTRY MODE':'KINGDOM BIBLE';closeModal();const rendered=renderRoute(to);scrollTo(0,0);paintBackBtn();return rendered}
 function renderRoute(full){const m=$('#main');m.innerHTML='<div class="loading-screen"><span></span><p>Opening…</p></div>';const renderers={home:renderHome,bible:renderBible,quiz:renderQuiz,search:renderSearch,study:renderStudy,prayer:renderPrayer,devotional:renderDevotional,plans:renderPlans,ministry:renderMinistry,profile:renderProfile};Promise.resolve(renderers[route]?.(full)).catch(e=>{console.error(e);m.innerHTML=`<div class="empty-state"><div class="empty-icon">!</div><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="secondary-btn" data-route="home">Return home</button></div>`})}
 async function loadBook(tr,bi){
   tr=String(tr||'').toLowerCase();
@@ -409,6 +467,20 @@ function streak(){let n=0,d=new Date();for(;;){const k=dateKey(d);if(state.readi
 function toast(msg,type=''){const x=document.createElement('div');x.className='toast '+type;x.textContent=msg;$('#toastRoot').append(x);setTimeout(()=>x.remove(),3100)}
 function modal(html,cls=''){$('#modalRoot').innerHTML=`<div class="modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`;setTimeout(()=>$('.modal input,.modal textarea')?.focus(),20);$('.modal-backdrop').onclick=e=>{if(e.target.classList.contains('modal-backdrop'))closeModal()}}
 function closeModal(){window.KingdomDemo?.dispose?.({restoreFocus:false});$('#modalRoot').innerHTML=''}
+function openShortcutsGuide(){
+  modal(`<div class="modal-head"><div><div class="eyebrow">QUICK REFERENCE</div><h2>Keyboard shortcuts</h2><p>Navigate Scripture and move around the page without reaching for the mouse.</p></div><button class="close-btn" data-close aria-label="Close keyboard shortcuts guide">×</button></div>
+    <ul class="shortcut-list">
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>→</kbd></span><span><strong>Next verse</strong> · opens the reader and crosses chapter/book boundaries</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>←</kbd></span><span><strong>Previous verse</strong> · opens the reader and crosses chapter/book boundaries</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>↑</kbd></span><span><strong>Scroll up</strong> · moves about three quarters of a screen</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>↓</kbd></span><span><strong>Scroll down</strong> · moves about three quarters of a screen</span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>Ctrl</kbd><span>or</span><kbd>⌘</kbd><span>+</span><kbd>K</kbd></span><span><strong>Command search</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>B</kbd></span><span><strong>Open Bible reader</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>S</kbd></span><span><strong>Open Search</strong></span></li>
+      <li class="shortcut-row"><span class="shortcut-keys"><kbd>P</kbd></span><span><strong>Open Ministry Mode</strong></span></li>
+    </ul>
+    <div class="notice shortcuts-note">Input, text area, and select fields keep their normal keys. In a dialog, Up/Down scrolls its contents; Left/Right verse navigation and B/S/P wait until the dialog closes. Ctrl/Cmd+K still opens command search outside editable fields.</div>`,'shortcuts-modal');
+}
 function setTitle(t,e='KINGDOM BIBLE'){$('#pageTitle').textContent=t;$('#pageEyebrow').textContent=e}
 function chapterOptions(bi,selected){return Array.from({length:books[bi].chapters},(_,i)=>`<option value="${i+1}" ${i+1===selected?'selected':''}>Chapter ${i+1}</option>`).join('')}
 /* A chapter can run past 150 verses (Psalm 119 has 176), so a verse picker is the only
@@ -553,9 +625,11 @@ async function shareQuizCertificate(){
 
 /* BIBLE READER */
 async function renderBible(){
-  setTitle('Bible');const r=state.reader, data=await loadBook(r.translation,r.book);r.chapter=clamp(r.chapter,1,data.chapters.length);const ch=data.chapters[r.chapter-1];markRead(r.book,r.chapter);
+  const r=state.reader,book=r.book,chapter=r.chapter,translation=r.translation,data=await loadBook(translation,book);
+  if(route!=='bible'||state.reader.book!==book||state.reader.chapter!==chapter||state.reader.translation!==translation)return;
+  setTitle('Bible');r.chapter=clamp(r.chapter,1,data.chapters.length);const ch=data.chapters[r.chapter-1];markRead(r.book,r.chapter);
   $('#main').innerHTML=`<div class="page reader-layout"><aside class="card book-panel"><h3>OLD TESTAMENT</h3>${books.slice(0,39).map((b,i)=>bookRow(b,i,r.book)).join('')}<h3>NEW TESTAMENT</h3>${books.slice(39).map((b,j)=>bookRow(b,j+39,r.book)).join('')}</aside>
-  <section class="reader-main"><div class="reader-toolbar"><select class="reader-select reader-mobile-books" id="readerBook" aria-label="Book">${books.map((b,i)=>`<option value="${i}" ${i===r.book?'selected':''}>${b.name}</option>`).join('')}</select><select class="reader-select" id="readerChapter" aria-label="Chapter">${chapterOptions(r.book,r.chapter)}</select><select class="reader-select reader-verse-select" id="readerVerse" aria-label="Verse">${verseOptions(ch.length,r.lastVerse)}</select><select class="reader-select" id="readerTranslation" aria-label="Translation">${translationOptions(r.translation)}</select><span class="reader-spacer"></span><button class="icon-btn" id="readerAudio" title="Read aloud">◉</button><button class="icon-btn" id="readerSettings" title="Reading settings">Aa</button></div>
+  <section class="reader-main"><div class="reader-toolbar"><select class="reader-select reader-mobile-books" id="readerBook" aria-label="Book">${books.map((b,i)=>`<option value="${i}" ${i===r.book?'selected':''}>${b.name}</option>`).join('')}</select><select class="reader-select" id="readerChapter" aria-label="Chapter">${chapterOptions(r.book,r.chapter)}</select><select class="reader-select reader-verse-select" id="readerVerse" aria-label="Verse">${verseOptions(ch.length,r.lastVerse)}</select><select class="reader-select" id="readerTranslation" aria-label="Translation">${translationOptions(r.translation)}</select><span class="reader-spacer"></span><button class="icon-btn" id="readerAudio" title="Open Audio Bible player" aria-label="Open Audio Bible player">◉</button><button class="icon-btn" id="readerSettings" title="Reading settings">Aa</button></div>
   <article class="card chapter-paper"><div class="chapter-label">${TR[r.translation]} · ${books[r.book].t==='OT'?'OLD':'NEW'} TESTAMENT</div><h1>${books[r.book].name} ${r.chapter}</h1><div class="scripture-text">${ch.map((v,i)=>verseHTML(v,i+1,r)).join(' ')}</div></article>
   <div class="reader-footer"><button class="secondary-btn" id="prevChapter">← Previous</button><span class="pill">${r.chapter} / ${data.chapters.length}</span><button class="secondary-btn" id="nextChapter">Next →</button></div></section>
   <aside class="card study-panel"><div class="study-tabs"><button class="active">Study</button><button>Notes</button><button>Saved</button></div><div id="contextPanel"><div class="eyebrow">CHAPTER CONTEXT</div><h3>${books[r.book].name} ${r.chapter}</h3><p>Select a verse to open study tools, cross references, notes, highlights, and Scripture assistance.</p><button class="secondary-btn small-btn" data-route="study">Open Study Mode</button><h3>Translation</h3><p>${esc(TR_INFO[r.translation]||'Translation details unavailable')}</p></div></aside></div>`;
@@ -568,6 +642,60 @@ function bookRow(b,i,sel){return `<button class="book-row ${i===sel?'active':''}
 function verseHTML(text,v,r){const ref=`${books[r.book].name} ${r.chapter}:${v}`,hl=state.highlights[ref]?.color||'';return `<span class="verse ${hl?'hl-'+hl:''}" data-v="${v}" id="v${v}"><sup class="verse-num">${v}</sup>${text?esc(text):'<em style="color:var(--muted);font-family:var(--ui);font-size:.68em">Verse not included in this edition.</em>'}</span>`}
 function changeReader(book,chapter){state.reader.book=book;state.reader.chapter=chapter;state.reader.lastVerse=1;save();renderBible();scrollTo(0,0)}
 async function stepChapter(d){let {book,chapter}=state.reader;chapter+=d;if(chapter<1){if(book===0)return;book--;chapter=books[book].chapters}else if(chapter>books[book].chapters){if(book===65)return;book++;chapter=1}changeReader(book,chapter)}
+function readerVerseAtViewport(){
+  if(route==='bible'){
+    const viewport=window.innerHeight||document.documentElement.clientHeight||600;
+    const anchor=Math.min(Math.max(80,viewport*.16),viewport*.45);
+    const visible=$$('.verse').find(el=>{
+      if(typeof el.getBoundingClientRect!=='function')return false;
+      const rect=el.getBoundingClientRect();return rect.bottom>anchor&&rect.top<viewport;
+    });
+    const current=Number(visible?.dataset.v);
+    if(Number.isInteger(current)&&current>0)return current;
+  }
+  const selected=Number($('.verse.selected')?.dataset.v);
+  return selected>0?selected:(Number(state.reader.lastVerse)||1);
+}
+function focusReaderVerse(verse){
+  const el=$(`#v${verse}`);if(!el)return false;
+  $$('.verse.selected').forEach(x=>x.classList.remove('selected'));
+  el.classList.add('selected');
+  if(typeof el.scrollIntoView==='function')el.scrollIntoView({behavior:'smooth',block:'center'});
+  return true;
+}
+async function stepVerse(direction){
+  if(!books.length||!direction)return false;
+  const current=state.reader,translation=current.translation||'kjv';
+  let book=clamp(Number(current.book)||0,0,books.length-1);
+  let chapter=clamp(Number(current.chapter)||1,1,books[book].chapters);
+  let data=await loadBook(translation,book);
+  if(!Array.isArray(data?.chapters))return false;
+  let verses=data.chapters[chapter-1]||[];
+  if(!verses.length)return false;
+  let verse=clamp(route==='bible'?readerVerseAtViewport():(Number(current.lastVerse)||1),1,verses.length);
+  if(direction>0){
+    if(verse<verses.length)verse++;
+    else if(chapter<data.chapters.length){chapter++;verse=1}
+    else if(book<books.length-1){book++;chapter=1;data=await loadBook(translation,book);verse=1}
+    else{toast('You are at the last verse in the Bible');return false}
+  }else{
+    if(verse>1)verse--;
+    else if(chapter>1){chapter--;data=await loadBook(translation,book);verse=data.chapters[chapter-1]?.length||1}
+    else if(book>0){book--;data=await loadBook(translation,book);chapter=data.chapters.length;verse=data.chapters[chapter-1]?.length||1}
+    else{toast('You are at the first verse in the Bible');return false}
+  }
+  const chapterChanged=book!==current.book||chapter!==current.chapter;
+  state.reader={...current,book,chapter,lastVerse:verse};save();
+  if(route!=='bible')await navigate('bible');
+  else if(chapterChanged)await renderBible();
+  focusReaderVerse(verse);return true;
+}
+function queueVerseStep(direction){
+  verseStepQueue=verseStepQueue.then(()=>stepVerse(direction)).catch(error=>{
+    console.error('Keyboard verse navigation failed:',error);toast('Could not load that Bible verse','error');
+  });
+  return verseStepQueue;
+}
 async function openReference(ref,tr=state.reader.translation){
   const p=parseRef(ref);
   if(!p){toast('Reference not recognized — try "John 3:16"','error');return}
@@ -598,30 +726,11 @@ async function openCompare(v){
 }
 async function loadXrefs(bi){if(xrefCache.has(bi))return xrefCache.get(bi);const d=await(await fetch(`/data/xrefs/${bi}.json`)).json();xrefCache.set(bi,d);return d}
 async function openXrefs(v){const d=await loadXrefs(v.book),refs=d[v.ref]||[];modal(`<div class="modal-head"><div><h2>Cross references</h2><p>${esc(v.ref)} · Treasury of Scripture Knowledge</p></div><button class="close-btn" data-close>×</button></div>${refs.length?`<div>${refs.map(r=>`<button class="xref" data-ref="${esc(r.split(',')[0])}">${esc(r)}</button>`).join('')}</div>`:'<div class="empty-state"><p>No cross references are indexed for this verse.</p></div>'}<div class="notice" style="margin-top:15px">Cross references suggest related passages; they are study aids, not part of the Bible text.</div>`);$$('[data-ref]').forEach(b=>b.onclick=()=>openReference(b.dataset.ref))}
-function openReaderSettings(){modal(`<div class="modal-head"><div><h2>Reading appearance</h2><p>Make the Bible comfortable to read.</p></div><button class="close-btn" data-close>×</button></div><div class="field"><label>Text size · <span id="fontVal">${state.profile.fontSize}px</span></label><input id="fontRange" type="range" min="15" max="34" value="${state.profile.fontSize}"/></div><div class="field" style="margin-top:16px"><label>Line spacing</label><select id="lineSelect"><option value="1.6">Compact</option><option value="1.9" ${state.profile.lineHeight==1.9?'selected':''}>Comfortable</option><option value="2.2" ${state.profile.lineHeight==2.2?'selected':''}>Spacious</option></select></div><select id="voiceSelect" aria-label="Read-aloud voice"><option value="device" ${state.profile.voice!=='studio'?'selected':''}>Device read-aloud (works offline)</option><option value="studio" ${state.profile.voice==='studio'?'selected':''}>Studio voice (clearer, needs connection and account)</option></select></div><div class="modal-actions"><button class="primary-btn" id="applyReading">Apply</button></div>`);$('#fontRange').oninput=e=>$('#fontVal').textContent=e.target.value+'px';$('#applyReading').onclick=()=>{state.profile.fontSize=+$('#fontRange').value;state.profile.lineHeight=+$('#lineSelect').value;state.profile.voice=$('#voiceSelect').value==='studio'?'studio':'device';save();closeModal();renderBible()}}
-/* Device speechSynthesis is the offline default. Studio voice asks the hub's
-   /api/speak proxy (Gemini TTS, cached server-side) for a real WAV; if the hub
-   is offline, the account is signed out or the allowance is spent, the chapter
-   still gets read aloud on the device voice instead of failing outright. */
-let studioAudio=null;
-function stopStudio(){if(studioAudio){studioAudio.pause();studioAudio.src='';studioAudio=null;return true}return false}
-function deviceSpeak(text){if(!('speechSynthesis'in window)){toast('Device speech is unavailable','error');return}if(speechSynthesis.speaking){speechSynthesis.cancel();toast('Reading stopped');return}const u=new SpeechSynthesisUtterance(text);u.rate=.92;u.onend=()=>toast('Reading complete');speechSynthesis.speak(u);toast('Device read-aloud started. Tap again to stop.')}
-async function speakStudio(text){
-  if(stopStudio()){toast('Reading stopped');return}
-  const btn=$('#readerAudio');if(btn){btn.disabled=true;btn.textContent='…'}
-  try{
-    const res=await fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
-    if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.error||`HTTP ${res.status}`)}
-    const blob=await res.blob();studioAudio=new Audio(URL.createObjectURL(blob));
-    studioAudio.onended=()=>{stopStudio();toast('Reading complete')};
-    await studioAudio.play();toast('Studio voice started. Tap again to stop.');
-  }catch(e){
-    stopStudio();
-    toast('Studio voice unavailable — using device voice. '+String(e.message||'').slice(0,80),'error');
-    deviceSpeak(text);
-  }finally{if(btn){btn.disabled=false;btn.textContent='◉'}}
-}
-function speakChapter(ch,r){const head=`${books[r.book].name} chapter ${r.chapter}. `+ch.map((x,i)=>`Verse ${i+1}. ${x}`).join(' ');if(state.profile.voice==='studio'){speakStudio(head);return}deviceSpeak(head)}
+function openReaderSettings(){modal(`<div class="modal-head"><div><h2>Reading appearance</h2><p>Make the Bible comfortable to read.</p></div><button class="close-btn" data-close>×</button></div><div class="field"><label>Text size · <span id="fontVal">${state.profile.fontSize}px</span></label><input id="fontRange" type="range" min="15" max="34" value="${state.profile.fontSize}"/></div><div class="field" style="margin-top:16px"><label>Line spacing</label><select id="lineSelect"><option value="1.6">Compact</option><option value="1.9" ${state.profile.lineHeight==1.9?'selected':''}>Comfortable</option><option value="2.2" ${state.profile.lineHeight==2.2?'selected':''}>Spacious</option></select></div><select id="voiceSelect" aria-label="Read-aloud voice"><option value="device" ${state.profile.voice!=='studio'?'selected':''}>Device read-aloud (works offline)</option><option value="studio" ${state.profile.voice==='studio'?'selected':''}>Studio voice (clearer, needs connection and account)</option></select></div><div class="modal-actions"><button class="primary-btn" id="applyReading">Apply</button></div>`);$('#fontRange').oninput=e=>$('#fontVal').textContent=e.target.value+'px';$('#applyReading').onclick=()=>{state.profile.fontSize=+$('#fontRange').value;state.profile.lineHeight=+$('#lineSelect').value;state.profile.voice=$('#voiceSelect').value==='studio'?'studio':'device';save();window.KingdomAudioPlayer?.refresh?.();closeModal();renderBible()}}
+/* The reader's toolbar opens the persistent player. It speaks individual
+   verses on-device, or a Studio segment with estimated in-clip verse timing. */
+function stopStudio(){if(window.KingdomAudioPlayer){window.KingdomAudioPlayer.stop();return true}return false}
+function speakChapter(ch,r){initAudioPlayer();const current=state.reader||r;return window.KingdomAudioPlayer?.playChapter(current.book,current.chapter,current.lastVerse||1)}
 
 /* SEARCH */
 function renderSearch(){setTitle('Search');$('#main').innerHTML=`<div class="page"><div class="search-hero"><div class="eyebrow">FAST · COMPLETE · OFFLINE-CAPABLE</div><h1>Search the Scriptures</h1><p class="lead" style="margin:auto">Search every verse by word, exact phrase, or reference across public-domain Bible translations.</p><form class="big-search" id="searchForm"><input id="searchBox" value="${esc(searchState.query)}" placeholder='Try "faith", "fear not", or John 3:16' autocomplete="off"/><button class="primary-btn">Search</button></form><div class="search-filters"><button class="filter-chip active" data-test="all">All Bible</button><button class="filter-chip" data-test="ot">Old Testament</button><button class="filter-chip" data-test="nt">New Testament</button><select class="filter-chip" id="searchTr">${translationOptions(state.reader.translation)}</select></div></div><div class="results-wrap" id="searchResults">${renderSearchResults()}</div></div>`;
@@ -736,6 +845,63 @@ function openPlan(id){
 }
 
 /* MINISTRY */
+async function upcomingMinistryReferences(current,limit=3){
+  if(!current||current.book==null||!current.chapter)return[];
+  const refs=[],tr=current.translation||state.reader.translation||'kjv';
+  let book=Number(current.book),chapter=Number(current.chapter),verse=Number(current.verseEnd||current.verse)||1;
+  try{
+    for(let step=0;step<500&&refs.length<limit;step++){
+      const data=await loadBook(tr,book),chapterVerses=data.chapters[chapter-1]||[];verse++;
+      if(verse>chapterVerses.length){
+        if(chapter<books[book].chapters){chapter++;verse=0;continue}
+        if(book<books.length-1){book++;chapter=1;verse=0;continue}
+        break;
+      }
+      if(typeof chapterVerses[verse-1]==='string'&&chapterVerses[verse-1].trim())refs.push(`${books[book].name} ${chapter}:${verse}`);
+    }
+  }catch{}
+  return refs;
+}
+function renderLyricsFeed(){
+  const feed=state.ministry.feed&&typeof state.ministry.feed==='object'?state.ministry.feed:(state.ministry.feed={title:'',text:'',theme:'transparent',enabled:false});
+  const theme=['transparent','dark','light'].includes(feed.theme)?feed.theme:'transparent';
+  return `<section class="card lyrics-feed-card" aria-labelledby="lyricsFeedTitle"><div class="section-head"><div><div class="eyebrow">INDEPENDENT BROWSER SOURCE</div><h2 id="lyricsFeedTitle">Lyrics & announcements feed</h2><p>Separate from Scripture presentation. Publish song lyrics, notices, or service notes without replacing the Bible display.</p></div><span class="pill" id="lyricsFeedState">${feed.enabled?'Feed published':'Feed not published'}</span></div><div class="form-grid"><div class="field"><label for="lyricsFeedHeading">Optional heading</label><input id="lyricsFeedHeading" maxlength="120" value="${esc(feed.title||'')}" placeholder="Announcements · Song title"></div><div class="field"><label for="lyricsFeedTheme">Feed background</label><select id="lyricsFeedTheme"><option value="transparent" ${theme==='transparent'?'selected':''}>Transparent overlay</option><option value="dark" ${theme==='dark'?'selected':''}>Dark</option><option value="light" ${theme==='light'?'selected':''}>Light</option></select></div><div class="field full"><label for="lyricsFeedText">Lyrics or announcement</label><textarea id="lyricsFeedText" maxlength="6000" rows="5" placeholder="Type or paste lyrics or an announcement. Nothing is published until you press Publish feed.">${esc(feed.text||'')}</textarea></div></div><div class="lyrics-feed-actions"><button type="button" class="primary-btn" id="publishLyricsFeed">Publish feed</button><button type="button" class="secondary-btn" id="clearLyricsFeed">Clear feed</button><button type="button" class="secondary-btn" id="openLyricsFeed">Open browser source</button><button type="button" class="secondary-btn" id="copyLyricsFeed">Copy source URL</button></div><p id="lyricsFeedStatus" class="lyrics-feed-status" role="status" aria-live="polite">This source updates through same-origin browser storage and BroadcastChannel. It is independent of the Scripture feed and is not a cross-origin streaming service.</p></section>`;
+}
+function lyricsFeedUrl(){return new URL('/feed.html',location.href).href}
+function broadcastLyricsFeed(payload){
+  let delivered=false;
+  try{localStorage.setItem('kingdomLyricsFeed',JSON.stringify(payload));delivered=true}catch{}
+  try{if('BroadcastChannel'in window){const channel=new BroadcastChannel('kingdom-lyrics-feed');channel.postMessage(payload);channel.close();delivered=true}}catch{}
+  return delivered;
+}
+function bindLyricsFeed(){
+  const status=$('#lyricsFeedStatus'),statePill=$('#lyricsFeedState');
+  if(state.ministry.feed?.enabled)broadcastLyricsFeed(state.ministry.feed);
+  const publish=$('#publishLyricsFeed');if(publish)publish.onclick=()=>{
+    const text=$('#lyricsFeedText')?.value.trim()||'',title=$('#lyricsFeedHeading')?.value.trim()||'';
+    if(!text){if(status)status.textContent='Enter lyrics or an announcement before publishing.';toast('Nothing to publish.','error');return}
+    const theme=['transparent','dark','light'].includes($('#lyricsFeedTheme')?.value)?$('#lyricsFeedTheme').value:'transparent';
+    const payload={enabled:true,title:title.slice(0,120),text:text.slice(0,6000),theme,updatedAt:Date.now()};
+    state.ministry.feed=payload;save();const delivered=broadcastLyricsFeed(payload);
+    if(statePill)statePill.textContent='Feed published';if(status)status.textContent=delivered?'Published to the separate /feed.html browser source. The Scripture audience display was not changed.':'Saved locally, but this browser could not notify an open feed page.';
+    toast('Lyrics / announcement feed published independently','success');
+  };
+  const clear=$('#clearLyricsFeed');if(clear)clear.onclick=()=>{
+    const payload={enabled:false,title:'',text:'',theme:$('#lyricsFeedTheme')?.value||'transparent',updatedAt:Date.now()};state.ministry.feed=payload;save();const delivered=broadcastLyricsFeed(payload);
+    if($('#lyricsFeedHeading'))$('#lyricsFeedHeading').value='';if($('#lyricsFeedText'))$('#lyricsFeedText').value='';if(statePill)statePill.textContent='Feed cleared';if(status)status.textContent=delivered?'The separate feed is clear. Scripture presentation was not changed.':'Feed state cleared locally.';toast('Independent feed cleared','success');
+  };
+  const open=$('#openLyricsFeed');if(open)open.onclick=()=>window.open(lyricsFeedUrl(),'kingdomLyricsFeed','width=1280,height=720,noopener');
+  const copy=$('#copyLyricsFeed');if(copy)copy.onclick=()=>copyText(lyricsFeedUrl(),'Independent feed URL copied');
+}
+function renderStageMonitor(current,upcoming=[]){
+  const timer=normalizedServiceTimer();
+  return `<section class="card stage-monitor" aria-labelledby="stageMonitorTitle"><div class="stage-monitor-head"><div><div class="eyebrow">LIVE STAGE · CONFIDENCE MONITOR</div><h2 id="stageMonitorTitle">Presenter confidence</h2></div><span id="stageMonitorStatus" class="pill ${state.ministry.blank?'':'stage-monitor-ready'}">${state.ministry.blank?'Audience blanked':'Preview ready'}</span></div><div class="stage-monitor-current"><div class="stage-monitor-reference" id="stageMonitorReference">${esc(current?.ref||'No Scripture loaded')}</div><p id="stageMonitorText">${esc(current?.text||'No verified verse is currently queued.')}</p><small id="stageMonitorTranslation">${esc(TR[current?.translation]||String(current?.translation||'').toUpperCase())}</small></div><div class="stage-monitor-next"><strong>Upcoming references</strong><ol id="stageMonitorUpcoming">${upcoming.length?upcoming.map(ref=>`<li>${esc(ref)}</li>`).join(''):'<li>Send a verified verse to see the next references.</li>'}</ol></div><div class="stage-monitor-meta"><span>Theme <strong id="stageMonitorTheme">${esc(state.ministry.theme||'royal')}</strong></span><span>Service timer <strong id="stageServiceTimer">${formatServiceTimer(serviceTimerElapsed(timer))}</strong></span></div></section>`;
+}
+async function refreshStageMonitor(current){
+  const ref=current?.ref,refs=await upcomingMinistryReferences(current,3);
+  if(!ref||state.ministry.current?.ref!==ref)return;
+  const list=$('#stageMonitorUpcoming');if(list)list.innerHTML=refs.length?refs.map(item=>`<li>${esc(item)}</li>`).join(''):'<li>End of available Bible readings.</li>';
+}
 async function renderMinistry(){setTitle('Ministry Mode','KINGDOM BIBLE');await loadHub();if(hub().isLive(hubState)){await ensureSession();await loadNet();if(sessionCode)await syncFromHub()}
   /* Get verified Scripture resident before the mic opens. If saved text does
      not match its edition/reference, discard it instead of relabeling it. */
@@ -756,8 +922,8 @@ async function renderMinistry(){setTitle('Ministry Mode','KINGDOM BIBLE');await 
     ministryNotice=ministryNotice||`${TR[selected]} Scripture data is unavailable. No other translation was substituted. Use Change Scripture to retry.`;
     cur={text:'',ref:'',translation:selected};
   }
-  state.ministry.current=cur;save();$('#main').innerHTML=`<div class="page"><section class="ministry-hero"><div class="eyebrow">PROFESSIONAL SCRIPTURE PRESENTATION</div><h1>Ministry Mode</h1><p>Present Scripture beautifully for services, sermons, Bible studies, projectors, OBS, and vMix browser sources.</p><div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:22px"><button class="primary-btn" id="openDisplay">↗ Open audience display</button><button class="secondary-btn" id="copyDisplay" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">Copy browser-source URL</button><button class="secondary-btn" id="openManual" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">ℹ User Manual</button></div></section>${window.KingdomVoice?window.KingdomVoice.cardHtml():''}${connectCardHtml()}<div class="ministry-grid"><section class="card control-card"><div class="section-head" style="margin:0 0 14px"><div><h2>Presenter control</h2><p>Live preview · updates audience display instantly</p></div><span class="pill">${hub().isLive(hubState)?'<span class="status-dot"></span> Live session':'<span class="status-dot off"></span> This computer only'}</span></div><div class="control-preview ${state.ministry.theme==='light'?'light':state.ministry.theme==='royal'?'royal':''}${state.ministry.blank?' is-blank':''}" id="controlPreview">${ministryNotice?`<div class="notice" role="status">${esc(ministryNotice)}</div>`:''}${state.ministry.blank?'<p class="blank-preview" role="status">Audience display is blank.</p>':cur.text?`<blockquote>“${esc(cur.text)}”</blockquote><cite>${esc(cur.ref)} · ${TR[cur.translation]}</cite>`:'<p role="status">No Scripture text is loaded. Use Change Scripture to retry.</p>'}<div class="church-label">${esc(state.ministry.church)}</div></div><div class="control-actions"><button class="secondary-btn" id="minPrev">← Previous</button><button class="primary-btn" id="minSearch">⌕ Change Scripture</button><button class="secondary-btn" id="minNext">Next →</button><button class="secondary-btn" id="minBlank" aria-pressed="${state.ministry.blank?'true':'false'}">${state.ministry.blank?'Show screen':'Blank screen'}</button></div><p id="ministryStatus" class="ministry-status" role="status" aria-live="polite">${state.ministry.blank?'Audience display is blank.':cur.text?'Audience display showing '+esc(cur.ref)+'.':'No Scripture sent yet.'}</p><div class="form-grid" style="margin-top:16px"><div class="field"><label>Theme</label><select id="minTheme"><option value="royal">Royal Gold</option><option value="dark">Classic Black</option><option value="light">Minimal White</option><option value="sunset">Sunset</option><option value="noir">Noir</option><option value="transparent">Transparent (key)</option></select></div><div class="field"><label>Church / ministry name</label><input id="minChurch" value="${esc(state.ministry.church)}"></div></div></section><aside class="card service-panel"><div class="eyebrow">LIVE SERVICE</div><h2>${esc(state.ministry.sermon||'Sunday Service')}</h2><div class="timer" id="serviceTimer">00:00:00</div><div style="display:flex;gap:8px"><button class="secondary-btn small-btn" id="timerStart" aria-pressed="${state.ministry.timer?.running?'true':'false'}">${state.ministry.timer?.running?'Pause timer':'Start timer'}</button><button class="secondary-btn small-btn" id="timerReset">Reset timer</button></div><div class="connection" style="margin-top:18px"><span class="status-dot${hub().isLive(hubState)?'':' off'}"></span><span>${hub().isLive(hubState)?'Audience display sync is ready':'Audience display syncs on this computer only'}</span></div><div class="section-head"><div><h2>Media quick start</h2></div></div><button class="secondary-btn" style="width:100%;margin-bottom:8px" id="guideVmix">How to use with vMix</button><button class="secondary-btn" style="width:100%" id="guideObs">How to use with OBS</button></aside></div>${renderPresentationHistory()}</div>`;
-  $('#minTheme').value=state.ministry.theme;$('#openDisplay').onclick=()=>window.open(displayUrl(),'kingdomPresentation','width=1280,height=720');$('#copyDisplay').onclick=()=>copyText(displayUrl(),'Browser-source URL copied — paste it into vMix / OBS');$('#openManual').onclick=openManual;$('#minSearch').onclick=openMinistrySearch;$('#minPrev').onclick=()=>minStep(-1,false);$('#minNext').onclick=()=>minStep(1,false);$('#minBlank').onclick=toggleMinistryBlank;$('#minTheme').onchange=async e=>{if(sessionCode&&hub().isLive(hubState))await syncFromHub();const current=state.ministry.current||cur;state.ministry.theme=e.target.value;save();await sendPresentation({...current,blank:state.ministry.blank});renderMinistry()};$('#minChurch').onchange=async e=>{if(sessionCode&&hub().isLive(hubState))await syncFromHub();const current=state.ministry.current||cur;state.ministry.church=e.target.value.trim()||'KINGDOM BIBLE';save();await sendPresentation({...current,blank:state.ministry.blank});renderMinistry()};$('#guideVmix').onclick=()=>openGuide('vMix');$('#guideObs').onclick=()=>openGuide('OBS');bindConnectCard();bindTimer();bindVoice();bindMinistryKeys();bindPresentationHistory()}
+  state.ministry.current=cur;save();let stageUpcoming=[];if(cur?.text)stageUpcoming=await upcomingMinistryReferences(cur,3);$('#main').innerHTML=`<div class="page"><section class="ministry-hero"><div class="eyebrow">PROFESSIONAL SCRIPTURE PRESENTATION</div><h1>Ministry Mode</h1><p>Present Scripture beautifully for services, sermons, Bible studies, projectors, OBS, and vMix browser sources.</p><div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:22px"><button class="primary-btn" id="openDisplay">↗ Open audience display</button><button class="secondary-btn" id="copyDisplay" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">Copy browser-source URL</button><button class="secondary-btn" id="openManual" style="background:rgba(255,255,255,.08);color:white;border-color:rgba(255,255,255,.15)">ℹ User Manual</button></div></section>${window.KingdomVoice?window.KingdomVoice.cardHtml():''}${renderStageMonitor(cur,stageUpcoming)}${renderLyricsFeed()}${connectCardHtml()}<div class="ministry-grid"><section class="card control-card"><div class="section-head" style="margin:0 0 14px"><div><h2>Presenter control</h2><p>Live preview · updates audience display instantly</p></div><span class="pill">${hub().isLive(hubState)?'<span class="status-dot"></span> Live session':'<span class="status-dot off"></span> This computer only'}</span></div><div class="control-preview ${state.ministry.theme==='light'?'light':state.ministry.theme==='royal'?'royal':''}${state.ministry.blank?' is-blank':''}" id="controlPreview">${ministryNotice?`<div class="notice" role="status">${esc(ministryNotice)}</div>`:''}${state.ministry.blank?'<p class="blank-preview" role="status">Audience display is blank.</p>':cur.text?`<blockquote>“${esc(cur.text)}”</blockquote><cite>${esc(cur.ref)} · ${TR[cur.translation]}</cite>`:'<p role="status">No Scripture text is loaded. Use Change Scripture to retry.</p>'}<div class="church-label">${esc(state.ministry.church)}</div></div><div class="control-actions"><button class="secondary-btn" id="minPrev">← Previous</button><button class="primary-btn" id="minSearch">⌕ Change Scripture</button><button class="secondary-btn" id="minNext">Next →</button><button class="secondary-btn" id="minBlank" aria-pressed="${state.ministry.blank?'true':'false'}">${state.ministry.blank?'Show screen':'Blank screen'}</button></div><p id="ministryStatus" class="ministry-status" role="status" aria-live="polite">${state.ministry.blank?'Audience display is blank.':cur.text?'Audience display showing '+esc(cur.ref)+'.':'No Scripture sent yet.'}</p><div class="form-grid" style="margin-top:16px"><div class="field"><label>Theme</label><select id="minTheme"><option value="royal">Royal Gold</option><option value="dark">Classic Black</option><option value="light">Minimal White</option><option value="sunset">Sunset</option><option value="noir">Noir</option><option value="transparent">Transparent (key)</option></select></div><div class="field"><label>Church / ministry name</label><input id="minChurch" value="${esc(state.ministry.church)}"></div></div></section><aside class="card service-panel"><div class="eyebrow">LIVE SERVICE</div><h2>${esc(state.ministry.sermon||'Sunday Service')}</h2><div class="timer" id="serviceTimer">00:00:00</div><div style="display:flex;gap:8px"><button class="secondary-btn small-btn" id="timerStart" aria-pressed="${state.ministry.timer?.running?'true':'false'}">${state.ministry.timer?.running?'Pause timer':'Start timer'}</button><button class="secondary-btn small-btn" id="timerReset">Reset timer</button></div><div class="connection" style="margin-top:18px"><span class="status-dot${hub().isLive(hubState)?'':' off'}"></span><span>${hub().isLive(hubState)?'Audience display sync is ready':'Audience display syncs on this computer only'}</span></div><div class="section-head"><div><h2>Media quick start</h2></div></div><button class="secondary-btn" style="width:100%;margin-bottom:8px" id="guideVmix">How to use with vMix</button><button class="secondary-btn" style="width:100%" id="guideObs">How to use with OBS</button></aside></div>${renderPresentationHistory()}</div>`;
+  $('#minTheme').value=state.ministry.theme;$('#openDisplay').onclick=()=>window.open(displayUrl(),'kingdomPresentation','width=1280,height=720');$('#copyDisplay').onclick=()=>copyText(displayUrl(),'Browser-source URL copied — paste it into vMix / OBS');$('#openManual').onclick=openManual;$('#minSearch').onclick=openMinistrySearch;$('#minPrev').onclick=()=>minStep(-1,false);$('#minNext').onclick=()=>minStep(1,false);$('#minBlank').onclick=toggleMinistryBlank;$('#minTheme').onchange=async e=>{if(sessionCode&&hub().isLive(hubState))await syncFromHub();const current=state.ministry.current||cur;state.ministry.theme=e.target.value;save();await sendPresentation({...current,blank:state.ministry.blank});renderMinistry()};$('#minChurch').onchange=async e=>{if(sessionCode&&hub().isLive(hubState))await syncFromHub();const current=state.ministry.current||cur;state.ministry.church=e.target.value.trim()||'KINGDOM BIBLE';save();await sendPresentation({...current,blank:state.ministry.blank});renderMinistry()};$('#guideVmix').onclick=()=>openGuide('vMix');$('#guideObs').onclick=()=>openGuide('OBS');bindConnectCard();bindTimer();bindVoice();bindLyricsFeed();bindMinistryKeys();bindPresentationHistory()}
 /* Recent presentation references stay local to this browser, alongside reading
    history. Keep only metadata; Scripture text is resolved again before replay. */
 const PRESENTATION_HISTORY_LIMIT=40;
@@ -795,24 +961,28 @@ function bindPresentationHistory(){
   const clear=$('#clearPresentationHistory');
   if(clear)clear.onclick=()=>{state.presentationHistory=[];saveQuiet();refreshPresentationHistory();toast('Presentation history cleared','success')};
 }
-async function toggleMinistryBlank(){
+async function setMinistryBlank(blank){
   /* A phone remote may have changed the verse since this control page rendered.
      Refresh the code-authenticated hub snapshot before sending a blank toggle. */
   if(sessionCode&&hub().isLive(hubState))await syncFromHub();
   const current=state.ministry.current;
-  if(!current||!current.text||!current.ref){toast('Load a verified Scripture passage before blanking the display.','error');return{ok:false,error:'Send a verse first'}}
-  const payload={...current,blank:!state.ministry.blank};
+  if(!current||!current.text||!current.ref){toast('Load a verified Scripture passage before changing the audience screen.','error');return{ok:false,error:'Send a verse first'}}
+  const payload={...current,blank:!!blank};
   const result=await sendPresentation(payload);updateMinistryPreview(payload);
   if(result&&result.ok)toast(payload.blank?'Audience display blanked':'Audience display restored','success');
   else toast(result&&result.error||'Could not update the audience display.','error');
   return result;
 }
+async function toggleMinistryBlank(){return setMinistryBlank(!state.ministry.blank)}
 /* Repaint only the presenter preview — Voice Mode fires many updates per
    minute and a full re-render would flicker and tear down the mic UI. */
 function updateMinistryPreview(v){
-  const el=$('#controlPreview');if(!el||!v)return;
-  const blank=!!v.blank;el.classList.toggle('is-blank',blank);
-  el.innerHTML=`${blank?'<p class="blank-preview" role="status">Audience display is blank.</p>':`<blockquote>“${esc(v.text)}”</blockquote><cite>${esc(v.ref)} · ${TR[v.translation||state.reader.translation]}</cite>`}<div class="church-label">${esc(state.ministry.church)}</div>`;
+  if(!v)return;const el=$('#controlPreview');
+  const blank=!!v.blank;
+  if(el)el.classList.toggle('is-blank',blank);
+  if(el)el.innerHTML=`${blank?'<p class="blank-preview" role="status">Audience display is blank.</p>':`<blockquote>“${esc(v.text)}”</blockquote><cite>${esc(v.ref)} · ${TR[v.translation||state.reader.translation]}</cite>`}<div class="church-label">${esc(state.ministry.church)}</div>`;
+  const stageRef=$('#stageMonitorReference'),stageText=$('#stageMonitorText'),stageTr=$('#stageMonitorTranslation'),stageTheme=$('#stageMonitorTheme'),stageTimer=$('#stageServiceTimer'),stageStatus=$('#stageMonitorStatus');
+  if(stageRef)stageRef.textContent=v.ref||'No Scripture loaded';if(stageText)stageText.textContent=v.text||'No verified verse is currently queued.';if(stageTr)stageTr.textContent=TR[v.translation||state.reader.translation]||String(v.translation||'').toUpperCase();if(stageTheme)stageTheme.textContent=state.ministry.theme||'royal';if(stageTimer)stageTimer.textContent=formatServiceTimer(serviceTimerElapsed());if(stageStatus){stageStatus.textContent=blank?'Audience blanked':'Preview ready';stageStatus.classList.toggle('stage-monitor-ready',!blank)}void refreshStageMonitor(v);
   const button=$('#minBlank');if(button){button.textContent=blank?'Show screen':'Blank screen';button.setAttribute('aria-pressed',String(blank))}
   const status=$('#ministryStatus');if(status)status.textContent=blank?'Audience display blanked.':'Audience display showing '+String(v.ref||'Scripture')+'.';
 }
@@ -870,12 +1040,56 @@ function bindVoice(){
     },
     next:()=>minStep(1,true),
     prev:()=>minStep(-1,true),
-    blank:()=>{const c=state.ministry.current;return c?sendPresentation({...c,blank:true}):{ok:false,error:'Send a verse first'}},
-    show:()=>{const c=state.ministry.current;return c?sendPresentation({...c,blank:false}):{ok:false,error:'Send a verse first'}},
+    blank:()=>setMinistryBlank(true),
+    show:()=>setMinistryBlank(false),
     notify:toast,
   });
 }
-async function openMinistrySearch(){modal(`<div class="modal-head"><div><h2>Send Scripture live</h2><p>A verse (Romans 8:28), a range (John 3:16-18) or a whole chapter (Psalm 23)</p></div><button class="close-btn" data-close>×</button></div><form id="minRefForm"><div class="field"><label>Scripture reference</label><input id="minRef" placeholder="John 3:16 · jn 3 16 · 1 John 2:5 · Psalm 23"/></div><div class="field" style="margin-top:12px"><label>Translation</label><select id="minTr">${translationOptions(state.reader.translation)}</select></div><div class="modal-actions"><button class="primary-btn">Send to display</button></div></form>`);$('#minRefForm').onsubmit=async e=>{e.preventDefault();const raw=$('#minRef').value.trim();const p=parseRef(raw);if(!p){toast(`Could not recognise "${raw}" — try a form like John 3:16 or jn 3 16`,'error');return}const selectedTranslation=$('#minTr').value;let v;try{v=await getPassage(p,selectedTranslation)}catch(error){toast(error.message||`Could not load ${TR[selectedTranslation]} Scripture data.`,'error');return}if(!v){toast(`${TR[selectedTranslation]} cannot supply every requested verse for ${books[p.book].name} ${p.chapter}${p.verse?':'+p.verse:''}; this edition may omit the verse or use different numbering. No other edition was substituted.`,'error');return}state.ministry.current={...v,blank:false};state.ministry.blank=false;save();const sent=await sendPresentation({...v,blank:false});closeModal();renderMinistry();if(sent&&sent.ok)toast(`${v.ref} is live`,'success');else toast(sent&&sent.error||'Could not send the passage to the display.','error')}}
+async function openMinistrySearch(){
+  modal(`<div class="modal-head"><div><h2>Send Scripture live</h2><p>A verse (Romans 8:28), a range (John 3:16-18) or a whole chapter (Psalm 23)</p></div><button class="close-btn" data-close>×</button></div><form id="minRefForm"><div class="field"><label for="minRef">Scripture reference or topic</label><input id="minRef" maxlength="160" placeholder="John 3:16 · jn 3 16 · 1 John 2:5" autocomplete="off"/></div><div class="field" style="margin-top:12px"><label for="minTr">Translation</label><select id="minTr">${translationOptions(state.reader.translation)}</select></div><div class="modal-actions"><button class="primary-btn">Send reference</button></div></form><div id="minSuggestionPanel" class="ministry-suggestion-panel" role="status" aria-live="polite"></div>`);
+  const form=$('#minRefForm'),panel=$('#minSuggestionPanel');
+  form.onsubmit=async e=>{
+    e.preventDefault();const raw=$('#minRef').value.trim(),selectedTranslation=$('#minTr').value,p=parseRef(raw);
+    if(!p){
+      if(!raw){panel.innerHTML='<p>Enter a Bible reference or describe a topic first.</p>';return}
+      panel.innerHTML=`<div class="notice"><strong>No exact reference matched.</strong> You can request related verse suggestions for “${esc(raw)}”. This sends the topic and translation to KINGDOM AI and may use your monthly AI allowance. The suggestions are never sent to the display automatically; each displayed verse must be reviewed and explicitly selected.</div><button type="button" class="secondary-btn" id="requestMinistrySuggestions">Find related verses</button>`;
+      $('#requestMinistrySuggestions').onclick=()=>requestMinistrySuggestions(raw,selectedTranslation,panel);
+      return;
+    }
+    let v;try{v=await getPassage(p,selectedTranslation)}catch(error){toast(error.message||`Could not load ${TR[selectedTranslation]} Scripture data.`,'error');return}
+    if(!v){toast(`${TR[selectedTranslation]} cannot supply every requested verse for ${books[p.book].name} ${p.chapter}${p.verse?':'+p.verse:''}; this edition may omit the verse or use different numbering. No other edition was substituted.`,'error');return}
+    state.ministry.current={...v,blank:false};state.ministry.blank=false;save();const sent=await sendPresentation({...v,blank:false});closeModal();renderMinistry();if(sent&&sent.ok)toast(`${v.ref} is live`,'success');else toast(sent&&sent.error||'Could not send the passage to the display.','error');
+  };
+}
+async function requestMinistrySuggestions(query,translation,panel){
+  const exact=parseRef(query);
+  if(exact){panel.innerHTML='<p>This text matches a Bible reference. Use Send reference to open it directly; no semantic suggestion was requested.</p>';return}
+  panel.innerHTML='<div class="notice" role="status">Looking for related passages in the selected bundled translation… No passage will be presented automatically.</div>';
+  try{
+    const response=await fetch('/api/ai/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question:String(query).slice(0,160),translation})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok||data.ok!==true){panel.innerHTML=`<div class="notice" role="status">${esc(data.error||'Related verse suggestions are unavailable right now. You can still enter a direct Bible reference.')}</div>`;return}
+    const candidates=[],seen=new Set();
+    for(const ref of Array.isArray(data.references)?data.references:[]){
+      if(candidates.length>=5)break;
+      const parsed=parseRef(ref);if(!parsed||parsed.verse==null)continue;
+      try{
+        const exactPassage=await getPassage(parsed,translation);
+        if(!exactPassage||!exactPassage.text||seen.has(exactPassage.ref))continue;
+        seen.add(exactPassage.ref);candidates.push(exactPassage);
+      }catch{}
+    }
+    if(!candidates.length){panel.innerHTML='<div class="notice" role="status">No matching verse text was found in the selected bundled translation. Try a shorter topic or enter a known reference. No verse was sent.</div>';return}
+    panel.innerHTML=`<div class="notice">Review these exact passages from ${esc(TR[translation])}. The verse text below was loaded from the bundled Bible. Nothing is live until you press “Present this verse”.</div><div class="ministry-suggestion-list">${candidates.map((item,index)=>`<article class="ministry-suggestion"><div><strong>${esc(item.ref)} · ${esc(TR[translation])}</strong><p>${esc(item.text)}</p></div><button type="button" class="primary-btn small-btn" data-suggestion-present="${index}">Present this verse</button></article>`).join('')}</div>`;
+    $$('[data-suggestion-present]',panel).forEach(button=>button.onclick=async()=>{
+      const selected=candidates[Number(button.dataset.suggestionPresent)];if(!selected)return;
+      button.disabled=true;button.textContent='Sending…';
+      const result=await presentHit(selected,translation);
+      if(result&&result.ok!==false){closeModal();toast(`${result.ref||selected.ref} is live`,'success')}
+      else{button.disabled=false;button.textContent='Present this verse';toast(result&&result.error||'Could not send this verse to the display.','error')}
+    });
+  }catch(error){panel.innerHTML=`<div class="notice" role="status">${esc(error.message||'Related verse suggestions are unavailable right now. No verse was sent.')}</div>`}
+}
 /* Delegate step navigation to the server so it can cross chapter and book boundaries.
    Without a hub there is no server to ask, so walk the canon locally from the same
    bundled data — the presenter must never press "Next" on a stage and get nothing. */
@@ -1194,7 +1408,7 @@ function formatServiceTimer(milliseconds){
 }
 function renderServiceTimer(){
   const timer=normalizedServiceTimer(),out=$('#serviceTimer'),start=$('#timerStart'),reset=$('#timerReset');
-  if(out)out.textContent=formatServiceTimer(serviceTimerElapsed(timer));
+  if(out)out.textContent=formatServiceTimer(serviceTimerElapsed(timer));const stageTimer=$('#stageServiceTimer');if(stageTimer)stageTimer.textContent=formatServiceTimer(serviceTimerElapsed(timer));
   if(start){start.textContent=timer.running?'Pause timer':'Start timer';start.setAttribute('aria-pressed',String(timer.running))}
   if(reset)reset.disabled=!timer.running&&timer.elapsedMs===0;
 }

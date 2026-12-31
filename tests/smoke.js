@@ -62,7 +62,7 @@ assert(html.includes('aria-label="Go to previous page"'),'back button needs an a
 assert(css.includes('.back-btn[hidden]{display:none}'),'the back button must actually hide via [hidden]');
 assert(app.includes("e.key==='Backspace'"),'Backspace must be wired to go back');
 assert(app.includes('function goBack()'),'goBack() missing');
-assert(app.includes('if(t&&(/input|textarea|select/i.test(t.tagName)||t.isContentEditable))return;'),'Backspace must never fire while the caret is in a field');
+assert(app.includes('if(!accountState.signedIn||isShortcutTypingTarget(e.target))return;'),'Backspace and app shortcuts must never fire while the caret is in a field');
 assert(app.includes('history.pushState({depth:'),'navigate() must stamp history depth so back knows the previous in-app page');
 assert(app.includes('if(presenting())return;'),'back navigation must stay out of the presentation surface');
 
@@ -180,8 +180,8 @@ assert(!/window\.open\('\/present'/.test(app),'presenter must open the LAN displ
 
 /* ---- required account access: no reader route renders before sign-in ---- */
 assert(/function showSignInGate\(\)/.test(app),'signed-out users must receive a full-screen account gate');
-assert(/if\(!accountState\.signedIn\)\{showSignInGate\(\);return\}/.test(app),'route navigation must fail closed while signed out');
-assert(/window\.addEventListener\('keydown',e=>\{\s*if\(!accountState\.signedIn\)return/.test(app),'keyboard shortcuts must not open app features behind the sign-in gate');
+assert(/if\(!accountState\.signedIn\)\{showSignInGate\(\);return\s*(?:Promise\.resolve\(false\))?\}/.test(app),'route navigation must fail closed while signed out');
+assert(/window\.addEventListener\('keydown',e=>\{\s*if\(!accountState\.signedIn\|\|isShortcutTypingTarget\(e\.target\)\)return/.test(app),'keyboard shortcuts must not open app features behind the sign-in gate or while typing');
 const initSrc=app.slice(app.indexOf('async function init()'),app.indexOf('function renderNav()'));
 assert(/showSignInGate\(\);\s*registerPWA\(\);networkStatus\(\);/.test(initSrc),'the gate appears before account loading while install and network support still initialize');
 assert(/if\(!accountState\.signedIn\)\{[\s\S]*?showSignInGate\(\);[\s\S]*?return/.test(initSrc),'init() must not render a reader route without a verified account');
