@@ -4,6 +4,10 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.5
+
+- **New Year presentation clearance.** The 2027 artwork is moved higher and reduced in height, keeping the seasonal writeup clear of projected Scripture; short landscape capture windows use a smaller size. The verse text itself is unchanged.
+
 ## New in v1.4.4
 
 - **Stable Render ministry links.** Refreshing Ministry Mode or restarting the in-memory hub can reuse the saved service code instead of forcing a new QR scan. The phone QR/link and the vMix/OBS browser-source URL are shown together with the same code. A hub restart resets the live verse, so resend Scripture after recovery.
