@@ -84,21 +84,24 @@ async function boot({storageData=new Map(),hubHistory=[],serverTime=1000}={}){
     preventDefault(){},
     target:{closest:selector=>selector==='#clearRecentHistory'?clearButton:null}
   });
-  assert.equal(phone.elements.get('#recentHistoryCard').hidden,true,'the X collapses the entire history card');
+  assert.equal(phone.elements.get('#recentHistoryCard').hidden,false,'the X clears entries without collapsing the phone screen');
+  assert(phone.elements.get('#recentHistory').innerHTML.includes('No recently presented verses yet.'),'the history area remains visible with an empty state');
   assert.equal(storageData.has(HISTORY_KEY),false,'clearing removes this phone\'s cached recent list');
   assert.equal(Number(storageData.get(CLEAR_KEY)),1000,'the clear marker persists across reloads');
 
   phone.eventSource.emit('history',oldHistory);
-  assert.equal(phone.elements.get('#recentHistoryCard').hidden,true,'older hub history stays hidden after clear');
+  assert.equal(phone.elements.get('#recentHistoryCard').hidden,false,'older hub history remains filtered while the screen stays open');
+  assert(phone.elements.get('#recentHistory').innerHTML.includes('No recently presented verses yet.'));
 
   const reloaded=await boot({storageData,hubHistory:oldHistory,serverTime:1100});
-  assert.equal(reloaded.elements.get('#recentHistoryCard').hidden,true,'older hub history stays hidden after a phone reload');
+  assert.equal(reloaded.elements.get('#recentHistoryCard').hidden,false,'the empty history area remains visible after a phone reload');
+  assert(reloaded.elements.get('#recentHistory').innerHTML.includes('No recently presented verses yet.'));
   const nextHistory=[...oldHistory,{ref:'John 3:18',translation:'kjv',presentedAt:1101}];
   reloaded.eventSource.emit('history',nextHistory);
-  assert.equal(reloaded.elements.get('#recentHistoryCard').hidden,false,'a new presentation makes recent history visible again');
+  assert.equal(reloaded.elements.get('#recentHistoryCard').hidden,false,'the screen stays open when a new presentation repopulates history');
   assert(reloaded.elements.get('#recentHistory').innerHTML.includes('John 3:18'));
   assert(!reloaded.elements.get('#recentHistory').innerHTML.includes('John 3:16'),'cleared entries do not return alongside new ones');
   assert.equal(storageData.has(HISTORY_KEY),true,'new entries are cached again on this phone');
 
-  console.log('✓ Phone remote X clears and collapses only this phone\'s recent history; the clear survives reload and new Scriptures repopulate it.');
+  console.log('✓ Phone remote X clears only this phone\'s recent history without collapsing the screen; the clear survives reload and new Scriptures repopulate it.');
 })().catch(error=>{console.error(error);process.exitCode=1});
