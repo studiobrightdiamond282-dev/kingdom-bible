@@ -165,7 +165,7 @@ function paint(p){
   $('#nowRef').textContent=p.blank?'':(p.ref||'')+' · '+trLabel(p.translation);
   if(p.theme)[...$('#themeSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.theme===p.theme));
   const bb=document.querySelector('[data-act="blank"]');
-  if(bb){bb.textContent=p.blank?'Show verse':'Blank';bb.classList.toggle('active',!!p.blank)}
+  if(bb){bb.textContent=p.blank?'Show screen':'Blank screen';bb.classList.toggle('active',!!p.blank);bb.setAttribute('aria-label',p.blank?'Show the audience screen':'Blank the audience screen');bb.setAttribute('aria-pressed',String(!!p.blank))}
 }
 function currentTheme(){const on=$('#themeSeg .on');return on?on.dataset.theme:'royal'}
 /* ---------- verse sending ---------- */

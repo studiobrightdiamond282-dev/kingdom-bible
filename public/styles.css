@@ -585,6 +585,15 @@ body.presentation-body[data-season="new-year-2027"] .presentation-stage::before{
 .presentation-stage .presentation-seasonal img{width:clamp(48px,7vw,88px);height:auto;object-fit:contain;filter:drop-shadow(0 4px 12px rgba(0,0,0,.28))}
 .presentation-stage .presentation-seasonal img[src*="fireworks-2027"]{width:min(440px,43vw);max-height:17vh;object-fit:contain}
 .presentation-stage .presentation-seasonal[hidden]{display:none}
+/* Blank means blackout the complete audience frame, not just the verse. Keeping
+   the nodes mounted lets one Show screen update restore the whole composition. */
+body.presentation-body.is-blank{background:#000!important}
+body.presentation-body.is-blank .presentation-stage{background:#000!important}
+body.presentation-body.is-blank::before,
+body.presentation-body.is-blank::after,
+body.presentation-body.is-blank .presentation-stage::before,
+body.presentation-body.is-blank .presentation-stage::after{display:none!important}
+body.presentation-body.is-blank .presentation-stage>*{display:none!important}
 
 /* Bible quiz */
 .quiz-page{max-width:1120px}
