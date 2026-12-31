@@ -52,8 +52,7 @@ function historyTime(value){
   catch{return 'Recent'}
 }
 function renderHistory(){
-  const root=$('#recentHistory'),card=$('#recentHistoryCard');if(!root)return;
-  if(card)card.hidden=history.length===0;
+  const root=$('#recentHistory');if(!root)return;
   root.innerHTML=history.length?history.map((item,index)=>`<button type="button" class="remote-history-item" data-history-index="${index}" aria-label="Present ${escapeHtml(item.ref)} again"><span><strong>${escapeHtml(item.ref)}</strong><small>${trLabel(item.translation)} · ${escapeHtml(historyTime(item.presentedAt))}</small></span><span class="remote-history-arrow" aria-hidden="true">↗</span></button>`).join(''):'<p class="remote-history-empty">No recently presented verses yet.</p>';
 }
 function saveHistory(){
