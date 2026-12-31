@@ -4,12 +4,18 @@
 const $=s=>document.querySelector(s);
 const KEY='kingdomRemoteCode';
 const HISTORY_KEY='kingdomRemoteHistory.v1';
+const HISTORY_CLEAR_KEY='kingdomRemoteHistoryClearedAt.v1';
 const HISTORY_LIMIT=12;
 const TR={kjv:'King James Version',asv:'American Standard Version',web:'World English Bible',bsb:'Berean Standard Bible',dby:'Darby Bible',ylt:"Young's Literal Translation",gnv:'Geneva Bible'};
 /* short badges for the live-now strip: 'King James Version' must never render as "VERSION" */
 const TRS={kjv:'KJV',asv:'ASV',web:'WEB',bsb:'BSB',dby:'DBY',ylt:'YLT',gnv:'GNV'};
 const trLabel=t=>TRS[t]||String(t||'').toUpperCase()||'—';
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function loadHistoryClearAt(){
+  try{const value=Number(localStorage.getItem(HISTORY_CLEAR_KEY));return Number.isFinite(value)&&value>0?value:0}
+  catch{return 0}
+}
+let historyClearedAt=loadHistoryClearAt();
 function normalizeHistoryItem(item){
   const ref=String(item?.ref||'').trim().slice(0,80);
   if(!ref)return null;
@@ -17,43 +23,56 @@ function normalizeHistoryItem(item){
   return{ref,translation:TR[item.translation]?item.translation:'kjv',presentedAt:Number.isFinite(rawTime)&&rawTime>0?rawTime:Date.now()};
 }
 const historyKey=item=>String(item.ref||'').trim().toLowerCase()+'|'+String(item.translation||'kjv').toLowerCase();
+function cleanHistory(items){
+  const unique=new Map();
+  for(const raw of Array.isArray(items)?items:[]){
+    const item=normalizeHistoryItem(raw);if(!item||item.presentedAt<=historyClearedAt)continue;
+    const key=historyKey(item),old=unique.get(key);
+    if(!old||item.presentedAt>old.presentedAt)unique.set(key,item);
+  }
+  return[...unique.values()].sort((a,b)=>b.presentedAt-a.presentedAt).slice(0,HISTORY_LIMIT);
+}
 function loadHistory(){
-  try{
-    const stored=JSON.parse(localStorage.getItem(HISTORY_KEY)||'[]');
-    if(!Array.isArray(stored))return[];
-    const unique=new Map();
-    for(const raw of stored){const item=normalizeHistoryItem(raw);if(item&&!unique.has(historyKey(item)))unique.set(historyKey(item),item)}
-    return[...unique.values()].sort((a,b)=>b.presentedAt-a.presentedAt).slice(0,HISTORY_LIMIT);
-  }catch{return[]}
+  try{return cleanHistory(JSON.parse(localStorage.getItem(HISTORY_KEY)||'[]'))}
+  catch{return[]}
 }
 /* Static deployments (e.g. Vercel) have no /api. Start pessimistic and let a real
    response prove otherwise, so a dead hub is never shown as a live connection. */
 let hubOnline=false;
 let code=(location.search.match(/[?&]code=([A-Za-z0-9]{4,6})/)||[])[1]||localStorage.getItem(KEY)||'';
-let tr='kjv', es=null, books=[], busy=false, history=loadHistory();
+let tr='kjv', es=null, books=[], busy=false, hubServerTime=0, history=loadHistory();
 
 function toast(msg,kind){
   const t=$('#toast');t.textContent=msg;t.className='remote-toast show '+(kind||'');
   clearTimeout(toast._t);toast._t=setTimeout(()=>t.className='remote-toast',1900);
 }
+function rememberHubTime(value){const time=Number(value);if(Number.isFinite(time)&&time>hubServerTime)hubServerTime=time}
 function historyTime(value){
   try{return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value))}
   catch{return 'Recent'}
 }
 function renderHistory(){
-  const root=$('#recentHistory');if(!root)return;
+  const root=$('#recentHistory'),card=$('#recentHistoryCard');if(!root)return;
+  if(card)card.hidden=history.length===0;
   root.innerHTML=history.length?history.map((item,index)=>`<button type="button" class="remote-history-item" data-history-index="${index}" aria-label="Present ${escapeHtml(item.ref)} again"><span><strong>${escapeHtml(item.ref)}</strong><small>${trLabel(item.translation)} · ${escapeHtml(historyTime(item.presentedAt))}</small></span><span class="remote-history-arrow" aria-hidden="true">↗</span></button>`).join(''):'<p class="remote-history-empty">No recently presented verses yet.</p>';
 }
-function mergeHistory(incoming){
-  const unique=new Map();
-  for(const raw of [...(Array.isArray(incoming)?incoming:[]),...history]){
-    const item=normalizeHistoryItem(raw);if(!item)continue;
-    const key=historyKey(item),old=unique.get(key);
-    if(!old||item.presentedAt>old.presentedAt)unique.set(key,item);
-  }
-  history=[...unique.values()].sort((a,b)=>b.presentedAt-a.presentedAt).slice(0,HISTORY_LIMIT);
-  try{localStorage.setItem(HISTORY_KEY,JSON.stringify(history))}catch{}
+function saveHistory(){
+  try{if(history.length)localStorage.setItem(HISTORY_KEY,JSON.stringify(history));else localStorage.removeItem(HISTORY_KEY)}catch{}
   renderHistory();
+}
+function replaceHistory(incoming){history=cleanHistory(incoming);saveHistory()}
+function mergeHistory(incoming){history=cleanHistory([...(Array.isArray(incoming)?incoming:[]),...history]);saveHistory()}
+function clearRecentHistory(){
+  const button=$('#clearRecentHistory');if(button?.disabled)return;
+  if(button)button.disabled=true;
+  const latest=history.reduce((time,item)=>Math.max(time,item.presentedAt),Math.max(historyClearedAt,hubServerTime,Number(live?.ts)||0));
+  if(latest>historyClearedAt){
+    historyClearedAt=latest;
+    try{localStorage.setItem(HISTORY_CLEAR_KEY,String(historyClearedAt))}catch{}
+  }
+  replaceHistory([]);
+  if(button)button.disabled=false;
+  toast('Recent Scriptures cleared','ok');
 }
 function rememberHistory(presentation){
   if(!presentation||presentation.blank)return;
@@ -93,7 +112,7 @@ async function pair(){
   $('#pairBtn').disabled=true;$('#pairBtn').textContent='Connecting…';
   try{
     const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});
-    mergeHistory(session.presentationHistory);
+    rememberHubTime(session.serverTime);mergeHistory(session.presentationHistory);
     code=c;localStorage.setItem(KEY,c);showCtl();openStream();
     toast('Connected','ok');
   }catch(e){ showPair(hubOffline(e.message)); }
@@ -118,10 +137,10 @@ function openStream(){
   try{ es=new EventSource('/api/stream?code='+encodeURIComponent(code)); }
   catch(e){ setLink(false); return; }
   es.addEventListener('hello',e=>{
-    const snapshot=JSON.parse(e.data);setLink(true);mergeHistory(snapshot.presentationHistory);paint(snapshot.presentation);
+    const snapshot=JSON.parse(e.data);rememberHubTime(snapshot.serverTime);setLink(true);mergeHistory(snapshot.presentationHistory);paint(snapshot.presentation);
   });
   es.addEventListener('presentation',e=>{setLink(true);paint(JSON.parse(e.data))});
-  es.addEventListener('history',e=>mergeHistory(JSON.parse(e.data)));
+  es.addEventListener('history',e=>replaceHistory(JSON.parse(e.data)));
   es.onopen=()=>setLink(true);
   es.onerror=()=>setLink(false);
 }
@@ -202,6 +221,8 @@ $('#leaveBtn').onclick=()=>{
   showPair('');$('#codeInput').value='';setLink(false);toast('Disconnected');
 };
 document.addEventListener('click',e=>{
+  const clear=e.target.closest('#clearRecentHistory');
+  if(clear){e.preventDefault();clearRecentHistory();return;}
   const recent=e.target.closest('[data-history-index]');
   if(recent){
     const item=history[Number(recent.dataset.historyIndex)];if(!item)return;
@@ -234,7 +255,7 @@ document.addEventListener('click',e=>{
   await loadBooks();
   renderHistory();
   if(code){
-    try{ const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code})});mergeHistory(session.presentationHistory);showCtl();openStream(); }
+    try{ const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code})});rememberHubTime(session.serverTime);mergeHistory(session.presentationHistory);showCtl();openStream(); }
     catch{ showPair(hubOnline?'Previous session expired. Enter the current code.':hubOffline('')); }
   } else showPair(hubOnline?'Enter the service code shown in Ministry Mode.':hubOffline(''));
   if(!hubOnline)setLink(false);
@@ -246,7 +267,7 @@ document.addEventListener('click',e=>{
     try{
       await loadBooks();
       const c=(code||'').trim();
-      if(c){const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});mergeHistory(session.presentationHistory);showCtl();openStream();}
+      if(c){const session=await api('/api/session/status',{method:'POST',body:JSON.stringify({code:c})});rememberHubTime(session.serverTime);mergeHistory(session.presentationHistory);showCtl();openStream();}
       else showPair('The ministry hub is running. Enter the code shown on the presenter screen.');
     }catch(e){ showPair(hubOffline(e.message)); }
     finally{ retry.disabled=false;retry.textContent='Check again'; }
