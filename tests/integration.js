@@ -299,9 +299,10 @@ console.log('\n--- hub hardening ---');
     const appSrc=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8');
     /* regression: the old linear loop floored at 18px, so chapter-length passages
        overflowed the capture frame (seen as John 10 running off a projector). */
-    ok('auto-fit uses a binary search, not a fixed 18px floor',
-      /binary search/i.test(appSrc)&&!/>18\{px-=2/.test(appSrc));
+    ok('auto-fit binary-searches font size and reserves the seasonal safe area',
+      /const mid=\(hi\+lo\)\/2/.test(appSrc)&&appSrc.includes('topSafe')&&appSrc.includes('safeHeight')&&!/>18\{px-=2/.test(appSrc));
     ok('auto-fit re-runs when the capture window resizes',/addEventListener\('resize'/.test(appSrc));
+    ok('season changes re-fit the verse against the updated art band',appSrc.includes("seasonalObserver.observe(document.body")&&appSrc.includes("seasonalObserver.observe($('#stageSeasonal')"));
     /* regression: the link dot used to render into the vMix output */
     ok('status dot is opt-in via ?debug=1',/is-debug/.test(appSrc));
     /* regression: presenter buttons used a code-less, localhost-only /present */
