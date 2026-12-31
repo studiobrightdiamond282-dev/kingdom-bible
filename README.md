@@ -4,9 +4,13 @@
 
 A premium, local-first Progressive Web App for Bible reading, Scripture study, prayer journaling, reading plans, memorization, and professional church Scripture presentation.
 
+## New in v1.4.6
+
+- **New Year Scripture positioning and fit.** The verse shifts upward for the 2027 presentation, the artwork receives its own reserved safe area, and long passages are resized/scaled to stay fully inside the capture frame.
+
 ## New in v1.4.5
 
-- **New Year presentation clearance.** The 2027 artwork is moved higher and reduced in height, keeping the seasonal writeup clear of projected Scripture; short landscape capture windows use a smaller size. The verse text itself is unchanged.
+- **New Year presentation artwork clearance.** The 2027 artwork is moved higher and reduced in height, keeping the seasonal writeup clear of projected Scripture; short landscape capture windows use a smaller size. The verse text itself is unchanged.
 
 ## New in v1.4.4
 

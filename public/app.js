@@ -7,7 +7,7 @@ const dateKey=(d=new Date())=>{const x=d instanceof Date?d:new Date(d);return `$
 const today=()=>dateKey(new Date());
 const fmtDate=d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'long',day:'numeric'}).format(d||new Date());
 const LS='kingdomBible.v1';
-const APP_VERSION='1.4.5';
+const APP_VERSION='1.4.6';
 const DEFAULT={profile:{name:'',translation:'kjv',theme:'dark',font:'serif',fontSize:20,lineHeight:1.9,readingTime:'06:30',notifications:false,avatar:'',devotionalTrack:'adult',voice:'device'},reader:{book:44,chapter:8,translation:'kjv',lastVerse:1},bookmarks:{},highlights:{},notes:{},prayers:[],planProgress:{},history:[],presentationHistory:[],favorites:{},aiHistory:[],readingDays:[],chaptersRead:[],installed:false,devotionalDone:[],onboarded:true,quizStats:{plays:0,best:0,history:[],preferredName:'',lastResult:null},ministry:{theme:'royal',church:'KINGDOM BIBLE',speaker:'',sermon:'',blank:false,timer:{running:false,startedAt:null,elapsedMs:0}}};
 let activeStorageKey=LS,state=loadState(),accountStorageImportedLegacy=false,books=[],bookCache=new Map(),bookPending=new Map(),xrefCache=new Map(),route='home',selectedVerse=null,pwaInstaller=null,searchWorker=null,searchState={query:'',results:[],total:0,status:''},readerPanelTab='study',serviceTimerInterval=null,quizRun=null;
 /* A fallback is required for older Android System WebView builds that do not
@@ -1229,40 +1229,56 @@ function bindTimer(){
 }
 function openGuide(type){const vm=type==='vMix';modal(`<div class="modal-head"><div><h2>Use KINGDOM BIBLE with ${type}</h2><p>Browser-source quick start</p></div><button class="close-btn" data-close>×</button></div><div class="guide-steps">${(vm?['Create or open the Ministry Mode session.','Copy the browser-source URL.','Open vMix and choose Add Input → Web Browser.','Paste the URL and set 1920 × 1080.','Open the audience display or presenter control.','Search Scripture and send verses live.']:['Create or open the Ministry Mode session.','Copy the browser-source URL.','In OBS, add a Browser Source.','Paste the URL and set 1920 × 1080.','For transparency, choose the Transparent theme.','Use Presenter Control to send verses live.']).map(x=>`<div class="guide-step">${x}</div>`).join('')}</div><div class="notice" style="margin-top:15px">${vm?'<strong>Readability:</strong> For a full-frame Scripture slide, set Zoom, Zoom X, and Zoom Y to 1.00 and Pan X/Y to 0.00 in the Browser input’s Position tab. Lower Zoom values shrink the whole input. For picture-in-picture, keep the camera on a separate layer. ':''}The presentation route contains no controls and is suitable for capture. Keep this control page private.</div>`)}
 /* ---------- audience display (vMix / OBS capture surface) ----------
-   The stage is a fixed viewport that must never scroll or crop: a verse that runs off
-   the bottom is a bug on a projector. Fitting happens in two stages.
-   1. Search the font size (binary search) down to a readability floor, so ordinary
-      passages stay as large as possible.
-   2. If even the floor overflows — a whole chapter in a small browser source, say —
-      scale the whole block down uniformly with a transform, which is the only way to
-      keep long text inside the frame without making it unreadably small line-by-line.
-   Measuring scrollHeight after each trial keeps this reliable across the different
-   engines vMix and OBS ship. */
+   The stage is a fixed viewport that must never scroll or crop. Fit inside the
+   actual safe area after reserving the New Year artwork at the top and the brand
+   gutter at the bottom. Search down to a readable font floor first; if a whole
+   chapter still exceeds that area, scale the complete verse/citation block as a
+   last resort. Measuring scrollHeight keeps this consistent across capture engines. */
 function fitText(box,stage,maxPx,minPx){
   const quote=box.querySelector('blockquote');
   if(!quote)return 0;
   box.style.transform='';
   quote.style.fontSize='';
-  /* the block must fit inside the stage minus the citation and brand gutters */
-  const cs=getComputedStyle(stage);
-  const chrome=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)
-    +(box.querySelector('cite')?.offsetHeight||0)+(stage.querySelector('.presentation-brand')?.offsetHeight||0);
-  const budget=Math.max(80,stage.clientHeight-chrome-(stage.clientHeight*0.06));
+
+  const height=stage.clientHeight||0,cs=getComputedStyle(stage);
+  const paddingTop=parseFloat(cs.paddingTop)||0,paddingBottom=parseFloat(cs.paddingBottom)||0;
+  const cite=box.querySelector('cite'),citeHeight=cite?.offsetHeight||0;
+  const brand=stage.querySelector('.presentation-brand'),brandHeight=brand?.offsetHeight||0;
+  const seasonal=stage.querySelector('.presentation-seasonal');
+  const hasSeasonal=!!seasonal&&!seasonal.hidden;
+  const seasonalCap=height*(height<=520?.10:.12);
+  const seasonalBottom=hasSeasonal
+    ?(seasonal.offsetTop||0)+Math.max(seasonal.offsetHeight||0,seasonalCap)+Math.max(12,height*.02)
+    :paddingTop;
+  const topSafe=Math.max(paddingTop,seasonalBottom);
+  const hint=stage.querySelector('.presentation-hint');
+  const hintHeight=hint&&!hint.hidden?hint.offsetHeight||0:0;
+  const bottomClearance=Math.max(paddingBottom,brandHeight+height*.06,hintHeight+height*.03);
+  const bottomSafe=height-bottomClearance;
+  const centerY=(paddingTop+height-paddingBottom)/2;
+  /* CSS lifts the New Year verse; include that shift when calculating both edges. */
+  const lift=parseFloat(getComputedStyle(box).top)||0;
+  const safeHeight=Math.max(80,Math.min(
+    2*(centerY+lift-topSafe),
+    2*(bottomSafe-centerY-lift)
+  ));
+  const quoteBudget=Math.max(40,safeHeight-citeHeight);
+
   let hi=Math.min(maxPx,parseFloat(getComputedStyle(quote).fontSize)||maxPx);
   let lo=minPx;
-  if(quote.scrollHeight>budget){
+  if(quote.scrollHeight>quoteBudget){
     for(let i=0;i<8&&hi-lo>1;i++){
       const mid=(hi+lo)/2;
       quote.style.fontSize=mid+'px';
-      if(quote.scrollHeight<=budget)lo=mid;else hi=mid;
+      if(quote.scrollHeight<=quoteBudget)lo=mid;else hi=mid;
     }
     quote.style.fontSize=lo+'px';
   }else quote.style.fontSize=hi+'px';
-  /* stage 2: the floor did not save us, so scale the rendered block to the frame.
-     The 0.995 keeps sub-pixel rounding on the safe side of the budget. */
+
+  /* Scaling is centered on the verse; keep a small rounding margin at the edges. */
   const used=box.scrollHeight;
-  if(used>budget){
-    const k=Math.max(0.2,(budget/used)*0.995);
+  if(used>safeHeight){
+    const k=Math.max(.001,(safeHeight/used)*.995);
     box.style.transform='scale('+k.toFixed(4)+')';
   }
   return parseFloat(quote.style.fontSize);
@@ -1306,9 +1322,16 @@ async function renderPresentation(){
       /* shrink long passages so nothing is ever cropped by the capture frame */
       fit(Object.assign({},p,{multiverse:Array.isArray(p.verses)&&p.verses.length>1}));
     };
-    /* vMix and OBS resize the browser input live; re-fit so nothing is ever cropped */
+    /* vMix and OBS resize the browser input live; seasonal.js also changes the
+       artwork at midnight, so both events must re-fit against the current safe area. */
     let fitTimer=null;
-    addEventListener('resize',()=>{clearTimeout(fitTimer);fitTimer=setTimeout(()=>fit({multiverse:verseBox.classList.contains('is-multiverse')}),120)});
+    const refit=()=>{clearTimeout(fitTimer);fitTimer=setTimeout(()=>fit({multiverse:verseBox.classList.contains('is-multiverse')}),120)};
+    addEventListener('resize',refit);
+    if(typeof MutationObserver==='function'){
+      const seasonalObserver=new MutationObserver(refit);
+      seasonalObserver.observe(document.body,{attributes:true,attributeFilter:['data-season']});
+      seasonalObserver.observe($('#stageSeasonal'),{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','src']});
+    }
 
     const requestedCode=new URLSearchParams(location.search).get('code')||'',code=requestedCode||localStorage.getItem('kingdomCode');
     if(code){

@@ -170,7 +170,10 @@ body.presentation-body.is-debug .presentation-status{display:block}
 .presentation-history-empty p{margin:0}
 @media(max-width:580px){.presentation-history-item{align-items:flex-start;flex-direction:column;gap:8px}}
 /* multi-verse passages + capture hint */
-.presentation-verse{max-width:min(96vw,1900px);transform-origin:center center}
+.presentation-verse{position:relative;top:0;max-width:min(96vw,1900px);transform-origin:center center}
+/* Lift New Year Scripture above the visual midpoint; fitText() reserves the art
+   band and scales long passages against the shifted safe area. */
+body.presentation-body[data-season="new-year-2027"] .presentation-verse{top:-4vh}
 /* fitText() may scale the whole block when a very long passage cannot fit at the
    readability floor; the origin above keeps it centred while doing so. */
 .presentation-verse .vnum{font-size:.46em;vertical-align:super;color:#f5d778;margin:0 .18em;line-height:0;font-family:var(--ui)}

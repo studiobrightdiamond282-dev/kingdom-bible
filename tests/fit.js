@@ -39,32 +39,46 @@ function mockQuote(chars,maxWidth,lineHeight=1.35,cssFont=64){
   return quote;
 }
 const getComputedStyle=el=>({
-  paddingTop:el.__pad||0+'px',
-  paddingBottom:el.__pad||0+'px',
+  paddingTop:el.__pad||'0px',
+  paddingBottom:el.__pad||'0px',
+  top:(el.__top||0)+'px',
   fontSize:(el.__css||'94px'),
 });
 
 /* fitText closes over the global getComputedStyle, so bind ours into this scope */
 const fitText=eval('('+fn[0].replace(/^function fitText/,'function')+')');
 
-/* Build a stage + verse box whose cite/brand heights fitText actually reads, so the
- * budget it computes internally is the budget the assertions check against. */
-function scene({height,padding,citeH=34,chars,maxWidth,cssFont}){
+/* Build a stage + verse box whose art, citation and brand gutters match the live
+ * layout, so assertions check the shifted New Year safe area rather than a copy of
+ * the older centered-only budget. */
+function scene({height,padding,citeH=34,chars,maxWidth,cssFont,newYear=false}){
   const brand={offsetHeight:16};
-  const stage={clientHeight:height,__pad:padding+'px',querySelector:s=>s==='.presentation-brand'?brand:null};
+  const seasonal={
+    hidden:!newYear,
+    offsetTop:newYear?(height<=520?3:height*.0075):0,
+    offsetHeight:newYear?height*(height<=520?.10:.12):0,
+  };
+  const hint={hidden:true,offsetHeight:0};
+  const stage={
+    clientHeight:height,__pad:padding+'px',
+    querySelector:s=>s==='.presentation-brand'?brand:s==='.presentation-seasonal'?seasonal:s==='.presentation-hint'?hint:null,
+  };
   const quote=mockQuote(chars,maxWidth,1.35,cssFont);
   const cite={offsetHeight:citeH};
-  const box={style:{},querySelector:s=>s==='blockquote'?quote:s==='cite'?cite:null};
-  /* the rendered height of the whole block (quote + citation), pre-transform */
+  const lift=newYear?-height*.04:0;
+  const box={style:{},__top:lift,querySelector:s=>s==='blockquote'?quote:s==='cite'?cite:null};
   Object.defineProperty(box,'scrollHeight',{get:()=>quote.scrollHeight+citeH});
-  /* mirror of fitText's internal budget, kept in one place so the two never drift */
-  const budget=Math.max(80,height-(padding*2)-citeH-brand.offsetHeight-(height*0.06));
-  /* what the audience actually sees: the block height after any scale transform */
+  const center=height/2;
+  const topSafe=newYear
+    ?Math.max(padding,seasonal.offsetTop+Math.max(seasonal.offsetHeight,height*(height<=520?.10:.12))+Math.max(12,height*.02))
+    :padding;
+  const bottomSafe=height-Math.max(padding,brand.offsetHeight+height*.06);
+  const budget=Math.max(80,Math.min(2*(center+lift-topSafe),2*(bottomSafe-center-lift)));
   Object.defineProperty(box,'rendered',{get(){
-    const k=parseFloat((box.style.transform||'').match(/scale\(([\d.]+)\)/)?.[1]||1);
+    const k=parseFloat((box.style.transform||'scale(1)').split('(')[1])||1;
     return (quote.scrollHeight+citeH)*k;
   }});
-  return{stage,box,quote,budget};
+  return{stage,box,quote,budget,center,lift,topSafe,bottomSafe};
 }
 
 let pass=0,fail=0;
@@ -74,6 +88,8 @@ console.log('\n--- audience display auto-fit (1920x1080 capture) ---');
 const cssSrc=fs.readFileSync(path.join(__dirname,'..','public','styles.css'),'utf8');
 ok('presentation quotes use bold, enlarged typography',cssSrc.includes('font-weight:900;font-size:clamp(64px,10vw,184px)')&&cssSrc.includes('-webkit-text-stroke:.35px currentColor'));
 ok('multi-verse passages use the larger 112px ceiling',cssSrc.includes('.presentation-verse.is-multiverse blockquote{font-size:clamp(48px,6vw,112px)}'));
+ok('New Year Scripture has an explicit upward offset',cssSrc.includes('body.presentation-body[data-season="new-year-2027"] .presentation-verse{top:-4vh}'));
+ok('seasonal fit measures the art band and verse lift',src.includes('Math.max(seasonal.offsetHeight||0,seasonalCap)')&&src.includes('centerY+lift-topSafe'));
 ok('single-verse auto-fit allows the enlarged 184px ceiling',src.includes('p&&p.multiverse?112:184'));
 ok('vMix guide explains full-frame zoom and centering',src.includes('Zoom, Zoom X, and Zoom Y to 1.00')&&src.includes('Pan X/Y to 0.00'));
 
@@ -89,13 +105,28 @@ const john10Chars=bible.books[42][9].join(' ').length;
   ok('single verse is not shrunk at all',quote.scrollHeight<=budget,Math.round(quote.scrollHeight)+'px vs '+Math.round(budget)+'px');
 }
 
+/* Seasonal Scripture lifts for the New Year header without shrinking short verses. */
+{
+  const text='The LORD is my shepherd; I shall not want.';
+  const s=scene({height:1080,padding:65,chars:text.length,maxWidth:1600,cssFont:184,newYear:true});
+  const px=fitText(s.box,s.stage,184,20);
+  const top=s.center+s.lift-s.box.rendered/2;
+  ok('New Year single verse is lifted above center',s.lift<0,s.lift+'px');
+  ok('New Year single verse remains large',px>=150,px+'px');
+  ok('New Year single verse clears the reserved artwork band',top>=s.topSafe,Math.round(top)+'px vs art bottom '+Math.round(s.topSafe)+'px');
+}
+
 /* John 10 (whole chapter) — the case that overflowed before. */
 {
-  const s=scene({height:1080,padding:65,chars:john10Chars,maxWidth:1600,cssFont:112});
+  const s=scene({height:1080,padding:65,chars:john10Chars,maxWidth:1600,cssFont:112,newYear:true});
   const px=fitText(s.box,s.stage,112,20);
-  ok('whole chapter fits inside the frame instead of being cropped',s.box.rendered<=s.budget,
+  const scale=parseFloat((s.box.style.transform||'scale(1)').split('(')[1])||1;
+  const top=s.center+s.lift-s.box.rendered/2,bottom=s.center+s.lift+s.box.rendered/2;
+  ok('New Year whole chapter fits inside the capture frame',s.box.rendered<=s.budget,
     'needs '+Math.round(s.box.rendered)+'px, budget '+Math.round(s.budget)+'px');
-  ok('whole chapter still renders at a legible size',px>=20,px+'px for '+john10Chars+' chars');
+  ok('New Year whole chapter clears both overlay and brand gutters',top>=s.topSafe&&bottom<=s.bottomSafe,
+    'top '+Math.round(top)+'/'+Math.round(s.topSafe)+'px, bottom '+Math.round(bottom)+'/'+Math.round(s.bottomSafe)+'px');
+  ok('New Year whole chapter keeps projector-readable type',px*scale>=16,(px*scale).toFixed(1)+'px effective for '+john10Chars+' chars');
 }
 
 /* The reported bug: /present inside a small preview window (VS Code's simple browser,
@@ -122,6 +153,18 @@ const john10Chars=bible.books[42][9].join(' ').length;
   fitText(s.box,s.stage,92,20);
   ok('the new fit brings the same passage inside the frame',s.box.rendered<=s.budget,
     'now '+Math.round(s.box.rendered)+'px vs '+Math.round(s.budget)+'px');
+}
+
+/* A short capture window reserves the reduced 10vh art cap and still contains its
+   Scripture instead of retaining a stale or centered-only measurement. */
+{
+  const text='Blessed is the man that trusteth in the LORD, and whose hope the LORD is.';
+  const s=scene({height:480,padding:24,citeH:20,chars:text.length,maxWidth:854,cssFont:46,newYear:true});
+  const px=fitText(s.box,s.stage,92,20);
+  const top=s.center+s.lift-s.box.rendered/2,bottom=s.center+s.lift+s.box.rendered/2;
+  ok('short New Year capture keeps Scripture below its reduced artwork band',top>=s.topSafe&&bottom<=s.bottomSafe,
+    'top '+Math.round(top)+'/'+Math.round(s.topSafe)+'px, bottom '+Math.round(bottom)+'/'+Math.round(s.bottomSafe)+'px');
+  ok('short New Year passage retains readable type',px>=20,px+'px');
 }
 
 /* Resizing the vMix input (1280x720 -> 1920x1080) must re-fit rather than keep the
