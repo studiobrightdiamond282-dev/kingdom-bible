@@ -167,7 +167,8 @@ assert.equal(pkg.version,'1.4.3','package.json version');
 assert(serverSrc.includes("VERSION='"+pkg.version+"'"),'server.js must report the same version as package.json');
 assert(app.includes("APP_VERSION='"+pkg.version+"'"),'app.js must report the same version as package.json');
 assert.equal(JSON.parse(fs.readFileSync(path.join(pub,'openapi.json'),'utf8')).info.version,pkg.version,'OpenAPI version must match package.json');
-assert(swSrc.includes(`kingdom-bible-v${pkg.version}`),'sw.js cache version must match package.json so updates are picked up');
+const swVersion=(swSrc.match(/const VERSION='([^']+)'/)||[])[1]||'';
+assert(swVersion.startsWith(`kingdom-bible-v${pkg.version}-`),'sw.js cache key must include the app version plus a revision so installed clients fetch shipped fixes');
 
 /* service worker must never serve a cached verse to the live projector */
 const sw=fs.readFileSync(path.join(pub,'sw.js'),'utf8');

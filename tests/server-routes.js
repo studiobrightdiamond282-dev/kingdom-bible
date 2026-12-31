@@ -141,9 +141,19 @@ async function readSseEvent(reader,eventName,timeoutMs=4000){
 
     status=await readJson(await post(base,'/api/session/status',{code}));
     const beforeBlank=status.presentationHistory.length;
+    const savedPresentation=status.presentation;
     await post(base,'/api/remote/action',{code,action:{type:'blank',blank:true}});
     status=await readJson(await post(base,'/api/session/status',{code}));
+    assert.equal(status.presentation.blank,true,'blanking updates the visible state');
+    for(const field of ['ref','label','text','verses','book','chapter','verse','verseEnd','translation','theme','church'])
+      assert.deepEqual(status.presentation[field],savedPresentation[field],`blanking retains presentation field ${field}`);
     assert.equal(status.presentationHistory.length,beforeBlank,'blanking must not add a history entry');
+    await post(base,'/api/remote/action',{code,action:{type:'blank',blank:false}});
+    status=await readJson(await post(base,'/api/session/status',{code}));
+    assert.equal(status.presentation.blank,false,'Show screen restores the retained presentation');
+    assert.equal(status.presentation.text,savedPresentation.text,'Show screen returns the saved Scripture text');
+    assert.equal(status.presentation.ref,savedPresentation.ref,'Show screen returns the saved reference');
+    assert.equal(status.presentationHistory.length,beforeBlank,'restoring does not add another history entry');
     assert.equal(Object.hasOwn(await readJson(await fetch(base+'/api/state')),'presentationHistory'),false);
     for(let verse=19;verse<=30;verse++)await present(`John 3:${verse}`);
     status=await readJson(await post(base,'/api/session/status',{code}));

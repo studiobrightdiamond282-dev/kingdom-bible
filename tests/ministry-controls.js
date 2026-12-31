@@ -75,12 +75,14 @@ assert.equal(timerContext.formatServiceTimer((27*3600+3*60+4)*1000),'27:03:04','
   vm.runInContext(`${blankSource}\nglobalThis.toggleBlank=toggleMinistryBlank;globalThis.paintPreview=updateMinistryPreview;`,blankContext,{filename:'ministryBlank.js'});
   await blankContext.toggleBlank();
   assert.equal(blankCalls[0].blank,true,'first blank click sends blank=true');
-  assert.equal(elements['#minBlank'].textContent,'Show verse','a blanked display offers its inverse action');
+  assert.equal(blankCalls[0].text,'For God so loved the world.','blanking retains the current Scripture data');
+  assert.equal(elements['#minBlank'].textContent,'Show screen','a blanked display offers its inverse action');
   assert.equal(elements['#minBlank'].attrs['aria-pressed'],'true','blank toggle exposes its state accessibly');
   assert(elements['#controlPreview'].innerHTML.includes('Audience display is blank'),'blank preview hides verse text');
   assert(!elements['#controlPreview'].innerHTML.includes('For God so loved'),'a blank preview never leaks the hidden verse');
   await blankContext.toggleBlank();
   assert.equal(blankCalls[1].blank,false,'second click restores the verse');
+  assert.equal(blankCalls[1].text,'For God so loved the world.','Show screen sends the retained Scripture back to the audience');
   assert.equal(elements['#minBlank'].textContent,'Blank screen','restored display offers blanking again');
   assert(elements['#controlPreview'].innerHTML.includes('For God so loved'),'unblanked preview shows the verified text');
   blankContext.state.ministry.current=null;
